@@ -41,9 +41,9 @@ def make_canvas(fps: int = 24, resolution=(960, 540)) -> mn.Canvas:
         engine = mn.scene.Cycles(samples=4 if QUICK else 64)
     else:
         engine = mn.scene.EEVEE(samples=4 if QUICK else 32)
-    canvas = mn.Canvas(engine, resolution=resolution)
-    canvas.view_transform = mn.scene.ViewTransform.KHRONOS
-    canvas.compositor.device = "CPU"
+    canvas = mn.Canvas(
+        engine, resolution=resolution, view_transform=mn.scene.ViewTransform.KHRONOS
+    )
     canvas.fps = fps
     canvas.background = BACKGROUND
     clear_annotation_overlay()

@@ -11,8 +11,8 @@ Calmodulin (1CLL) with helix 5 to 19 in gold. The rest of the chain is a second 
 style, faded with `t.fade` to leave the helix on its own. Focus is Blender's own depth of
 field, pulled from the helix to residues 82 to 92 and back with `canvas.camera.focus`.
 
-Depth of field at Molecular Nodes' world scale is gentler than ProteinMotion's at the
-same f-number, so the apertures here are wider than in the original.
+Molecular Nodes' world scale is 1 nm to 1 m, so depth of field needs very low f-stops:
+0.04 for the pulls here, where the original uses 1.2 and 1.8.
 
 After ProteinMotion's [`eevee_focus.py`](https://github.com/pdpppd/proteinmotion/blob/main/examples/eevee_focus.py).
 

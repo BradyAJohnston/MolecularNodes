@@ -19,42 +19,51 @@ from _common import (
     title,
 )
 import molecularnodes as mn
+from molecularnodes.nodes import geometry as mg
 
 canvas = make_canvas()
-protein = mn.Molecule.fetch("2K39")
-align_frames(protein, "name CA and resid 1-70")
+mol = mn.Molecule.fetch("2K39")
+mat = mn.material.Default().material
+align_frames(mol, "name CA and resid 1-70")
 helix, strand = "resid 23-34", "resid 2-7"
-rest = f"protein and not ({helix} or {strand})"
-protein.set_color("#8299ad")
-protein.add_style("cartoon", selection=f"{helix} or {strand}")
-protein.add_style("cartoon", selection=rest)
-protein.add_style("ball_and_stick", selection="protein")
-protein.add_style("surface", selection="protein")
-cartoon, faint, sticks, surface = list(protein.styles)
-canvas.look_at(protein, viewpoint=(70, 0, 35), margin=0.25)
+mol.set_color("#8299ad")
 
-heading = title(protein, "Color is part of the story.", size=64)
+with mol.tree.reset() as (atoms, join):
+    # the regions and the rest are separate styles, so the rest can be faded
+    regions = mg.SelectResIDRange(min=23, max=34)
+    regions = mg.SelectResIDRange(or_=regions, min=2, max=7)
+    cartoon = mg.StyleCartoon(atoms, selection=regions.o.selection, material=mat)
+    faint = mg.StyleCartoon(atoms, selection=regions.o.inverted, material=mat)
+    sticks = mg.StyleBallAndStick(atoms, material=mat)
+    surface = mg.StyleSurface(atoms, material=mat)
+
+    for x in (cartoon, faint, sticks, surface):
+        x >> join
+
+canvas.look_at(mol, viewpoint=(70, 0, 35), margin=0.25)
+
+heading = title(mol, "Color is part of the story.", size=64)
 note = title(
-    protein,
+    mol,
     "Residue colors · local transparency",
     position=(0.065, 0.155),
     size=26,
     color=INK,
 )
 footer = title(
-    protein,
+    mol,
     "Ubiquitin · 2K39 · interpolated conformers are not physical time",
     position=(0.065, 0.93),
     size=21,
     color="#74869e",
 )
 helix_note = callout(
-    protein, helix, "α helix|Residues 23–34", offset=(-260, 40), size=36, color=CYAN
+    mol, helix, "α helix|Residues 23–34", offset=(-260, 40), size=36, color=CYAN
 )
 strand_note = callout(
-    protein, strand, "β strand|Residues 2–7", offset=(220, -60), size=36, color=GOLD
+    mol, strand, "β strand|Residues 2–7", offset=(220, -60), size=36, color=GOLD
 )
-ruler = protein.annotations.add_com_distance(
+ruler = mol.annotations.add_com_distance(
     selection1="resid 23 and name CA",
     selection2="resid 34 and name CA",
     text1="Cα 23",
@@ -62,7 +71,7 @@ ruler = protein.annotations.add_com_distance(
 )
 ruler.visible = False
 surface_note = title(
-    protein,
+    mol,
     "Surface · meshes follow the coordinates",
     position=(0.065, 0.155),
     size=26,
@@ -90,11 +99,11 @@ with canvas.timeline() as t:
     switch(t, [cartoon, faint, sticks, surface], [sticks])
     show(t, ruler)
     t.wait(1.5)
-    t.play(protein.play(0, 12), 3, easing="smooth")
+    t.play(mol.play(0, 12), 3, easing="smooth")
     show(t, ruler, note, visible=False)
     switch(t, [cartoon, faint, sticks, surface], [surface])
     show(t, surface_note)
-    t.play([protein.play(12, 24), canvas.camera.orbit(23)], 3, easing="smooth")
+    t.play([mol.play(12, 24), canvas.camera.orbit(23)], 3, easing="smooth")
     t.play(canvas.camera.orbit(23), 2)
     t.wait(0.6)
 

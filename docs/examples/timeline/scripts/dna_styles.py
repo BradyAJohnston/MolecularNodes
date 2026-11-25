@@ -5,27 +5,39 @@ After ProteinMotion's ``examples/dna_styles.py`` (1BNA).
 
 from _common import GOLD, callout, make_canvas, render, show, switch, title
 import molecularnodes as mn
+from molecularnodes.nodes import geometry as mg
 
 canvas = make_canvas()
-dna = mn.Molecule.fetch("1BNA")
+mol = mn.Molecule.fetch("1BNA", hide="water")
+mat = mn.material.Default().material
 region = "nucleic and chainID A and resid 5-8"
-other = "nucleic and chainID B"
 # PM's base styles: slabs -> Rectangle, sticks -> Cylinder; "rings" and
 # "ladder" have no cartoon equivalent yet (Style Ribbon draws base geometry)
-dna.add_style("cartoon", selection=f"nucleic and not ({other})", base_shape="Rectangle")
-dna.add_style("cartoon", selection=other, base_shape="Rectangle")
-dna.add_style("cartoon", selection="nucleic", base_shape="Cylinder")
-dna.add_style("ball_and_stick", selection="nucleic")
-dna.add_style("surface", selection="nucleic")
-slabs, slabs_b, sticks_bases, ball_stick, surface = list(dna.styles)
-canvas.look_at(dna, viewpoint=(75, 0, -15), margin=0.05)
-heading = title(dna, "DNA · 1BNA", position=(0.055, 0.88), size=30)
+
+with mol.tree.reset() as (atoms, join):
+    chain = mg.ChainID().o.chain_id
+    # chain B is its own style, so it can be faded
+    slabs = mg.StyleCartoon(
+        atoms, selection=chain == 0, base_shape="Rectangle", material=mat
+    )
+    slabs_b = mg.StyleCartoon(
+        atoms, selection=chain == 1, base_shape="Rectangle", material=mat
+    )
+    sticks_bases = mg.StyleCartoon(atoms, base_shape="Cylinder", material=mat)
+    ball_stick = mg.StyleBallAndStick(atoms, material=mat)
+    surface = mg.StyleSurface(atoms, material=mat)
+
+    for x in (slabs, slabs_b, sticks_bases, ball_stick, surface):
+        x >> join
+
+canvas.look_at(mol, viewpoint=(75, 0, -15), margin=0.05)
+heading = title(mol, "DNA · 1BNA", position=(0.055, 0.88), size=30)
 captions = {
-    name: title(dna, name, position=(0.055, 0.10), size=46)
+    name: title(mol, name, position=(0.055, 0.10), size=46)
     for name in ("Base slabs", "Base sticks", "Residues 5–8", "Molecular surface")
 }
 note = callout(
-    dna,
+    mol,
     region,
     "Residues 5–8|Color and opacity follow the selection",
     offset=(200, -60),
@@ -35,7 +47,7 @@ all_styles = [slabs, slabs_b, sticks_bases, ball_stick, surface]
 
 with canvas.timeline() as t:
     t.set_visible([sticks_bases, ball_stick, surface], False)
-    t.play(canvas.camera.focus(dna.get_view(region), fstop=5.6), 0)
+    t.play(canvas.camera.focus(mol.get_view(region), fstop=0.2), 0)
     show(t, heading, captions["Base slabs"])
     t.play(canvas.camera.orbit(7), 1)
     t.play(canvas.camera.orbit(10), 2)

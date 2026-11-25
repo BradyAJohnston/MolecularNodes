@@ -655,7 +655,7 @@ class Camera:
     def focus(
         self,
         target,
-        fstop: float = 2.8,
+        fstop: float = 0.1,
         run_time: float | None = None,
         easing: str | None = None,
     ):
@@ -672,8 +672,10 @@ class Camera:
         ----------
         target : MolecularEntity | bpy.types.Object | array_like
             What to focus on, e.g. ``mol.get_view("resid 40-60")``.
-        fstop : float, default 2.8
-            Aperture; smaller is shallower.
+        fstop : float, default 0.1
+            Aperture; smaller is shallower. Structures are 1 nm to 1 m, so the
+            blur of a macro lens needs values far below a real lens's, such as
+            0.04 for a strong blur and 0.2 for a slight one.
         run_time : float, optional
             Length in seconds (default 1).
         easing : str, optional

@@ -88,48 +88,50 @@ def ideal_helix(n=16, phi=-57, psi=-47) -> mda.Universe:
 
 
 canvas = make_canvas()
-helix = mn.Molecule(ideal_helix())
-helix.add_style("ball_and_stick", selection="not resid 5-9")
-helix.add_style("ball_and_stick", selection="resid 5-9")
-context = helix.styles[0]
+mol = mn.Molecule(ideal_helix())
+mat = mn.material.Default().material
 # PM: HydrogenBonds(p, hydrogens="explicit", max_distance=3.5, min_angle=150)
-hbonds = helix.calculations.hbonds(d_a_cutoff=3.5, d_h_a_angle_cutoff=150)
-with helix.tree as tree:
-    (
-        tree.atoms
-        >> mg.StyleHBonds(
-            data_object=hbonds.object,
-            radius=0.12,
-            dashes=6,
-            color=rgba(GOLD),
-            # without a material Blender draws the bonds plain grey
-            material=mn.material.append_material("Default"),
-        )
-        >> tree.join
-    )
-network = helix.styles["Style HBonds"]
-found = len(hbonds.object.data.edges)
-canvas.look_at(helix, viewpoint=(85, 0, 25), margin=0.15)
+hbonds = mol.calculations.hbonds(d_a_cutoff=3.5, d_h_a_angle_cutoff=150)
 
-heading = title(helix, "Hydrogen bonds in an α helix", size=57)
+with mol.tree.reset() as (atoms, join):
+    # the measured turn and its context are separate styles, so the context can be faded
+    in_turn = mg.SelectResIDRange(min=5, max=9)
+    context = mg.StyleBallAndStick(atoms, selection=in_turn.o.inverted, material=mat)
+    residues = mg.StyleBallAndStick(atoms, selection=in_turn.o.selection, material=mat)
+    network = mg.StyleHBonds(
+        atoms,
+        data_object=hbonds.object,
+        radius=0.12,
+        dashes=6,
+        color=rgba(GOLD),
+        material=mat,
+    )
+
+    for x in (context, residues, network):
+        x >> join
+
+found = len(hbonds.object.data.edges)
+canvas.look_at(mol, viewpoint=(85, 0, 25), margin=0.15)
+
+heading = title(mol, "Hydrogen bonds in an α helix", size=57)
 subtitle = title(
-    helix,
+    mol,
     "Carbonyl O(i) ··· H–N(i + 4)",
     position=(0.065, 0.145),
     size=30,
     color="#afbed0",
 )
 footer = title(
-    helix,
+    mol,
     "Idealized backbone · 16 residues · explicit amide H · φ = −57° / ψ = −47°",
     position=(0.065, 0.93),
     size=21,
     color="#74869e",
 )
 count = title(
-    helix, f"12 expected|{found} found", position=(0.065, 0.35), size=42, color=GOLD
+    mol, f"12 expected|{found} found", position=(0.065, 0.35), size=42, color=GOLD
 )
-bond = helix.annotations.add_com_distance(
+bond = mol.annotations.add_com_distance(
     selection1="resid 9 and name H",
     selection2="resid 5 and name O",
     text1="H",
@@ -137,20 +139,20 @@ bond = helix.annotations.add_com_distance(
 )
 bond.visible = False
 o_label = title(
-    helix,
+    mol,
     "O · residue 5|Carbonyl acceptor · i",
     position=(0.72, 0.65),
     size=32,
     color="#f06478",
 )
 nh_label = title(
-    helix,
+    mol,
     "N–H · residue 9|Amide donor · i + 4",
     position=(0.72, 0.32),
     size=32,
     color="#638cff",
 )
-turn = helix.get_view("resid 5-9")
+turn = mol.get_view("resid 5-9")
 
 with canvas.timeline() as t:
     t.set_visible(network, False)
@@ -179,7 +181,7 @@ with canvas.timeline() as t:
         [
             t.fade(context, 1.0),
             t.fade(network, 1.0),
-            canvas.camera.look_at(helix.get_view("all"), margin=0.15),
+            canvas.camera.look_at(mol.get_view("all"), margin=0.15),
         ],
         1.6,
     )

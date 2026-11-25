@@ -8,42 +8,38 @@ import molecularnodes as mn
 from molecularnodes.nodes import geometry as mg
 
 canvas = make_canvas()
-rna = mn.Molecule.fetch("1EHZ")
+mol = mn.Molecule.fetch("1EHZ", hide="not nucleic")
+mat = mn.material.Default().material
 loop = "nucleic and resid 32-38"
 # PM's BaseStyle "rings" / "slabs" are the cartoon's base shapes; each is a
 # style node here and the timeline cross-fades between them
-rna.add_style("cartoon", selection=loop, base_shape="Rectangle")
-rna.add_style(
-    "cartoon",
-    selection=f"nucleic and not ({loop})",
-    base_shape="Rectangle",
-)
-rna.add_style("cartoon", selection="nucleic", base_shape="Cylinder")
-rna.add_style(
-    "cartoon",
-    selection="nucleic",
-    color=lambda: mg.ColorAttributeMap(name="b_factor", min=20, max=90),
-)
-rna.add_style(
-    "surface",
-    selection="nucleic",
-    color=lambda: mg.ColorAttributeMap(name="b_factor", min=20, max=90),
-)
-slabs, faint, rings, by_bfactor, surface = (
-    rna.styles["Style Cartoon"],
-    rna.styles["Style Cartoon.001"],
-    rna.styles["Style Cartoon.002"],
-    rna.styles["Style Cartoon.003"],
-    rna.styles["Style Surface"],
-)
-canvas.look_at(rna, viewpoint=(70, 0, -30), margin=0.2)
-heading = title(rna, "Transfer RNA · 1EHZ", position=(0.055, 0.10), size=30)
-note = callout(rna, loop, "Anticodon loop|Residues 32–38", offset=(200, -60), size=34)
+
+with mol.tree.reset() as (atoms, join):
+    in_loop = mg.SelectResIDRange(min=32, max=38)
+    color = mg.ColorMatplotlib(mg.FieldRemap(mg.BFactor()), uniform="plasma")
+    by_bfactor_atoms = mg.SetColor(atoms, color=color).o.atoms
+
+    slabs = mg.StyleCartoon(
+        atoms, selection=in_loop.o.selection, base_shape="Rectangle", material=mat
+    )
+    faint = mg.StyleCartoon(
+        atoms, selection=in_loop.o.inverted, base_shape="Rectangle", material=mat
+    )
+    rings = mg.StyleCartoon(atoms, base_shape="Cylinder", material=mat)
+    by_bfactor = mg.StyleCartoon(by_bfactor_atoms, material=mat)
+    surface = mg.StyleSurface(by_bfactor_atoms, material=mat)
+
+    for x in (slabs, faint, rings, by_bfactor, surface):
+        x >> join
+
+canvas.look_at(mol, viewpoint=(70, 0, -30), margin=0.2)
+heading = title(mol, "Transfer RNA · 1EHZ", position=(0.055, 0.10), size=30)
+note = callout(mol, loop, "Anticodon loop|Residues 32–38", offset=(200, -60), size=34)
 # PM: ColorLegend(scale, title="Deposited B factor") - no legend annotation yet.
 
 with canvas.timeline() as t:
     t.set_visible([rings, by_bfactor, surface], False)
-    t.play(canvas.camera.focus(rna.get_view(loop), fstop=5.6), 0)
+    t.play(canvas.camera.focus(mol.get_view(loop), fstop=0.2), 0)
     show(t, heading)
     t.play(canvas.camera.orbit(20), 3)
     # PM: Colorize(loop, gold, residue_delay=0.08), SetOpacity(context, 0.18)

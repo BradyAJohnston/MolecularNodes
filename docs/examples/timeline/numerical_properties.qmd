@@ -7,9 +7,9 @@ order: 2
 
 {{< video videos/numerical_properties.mp4 >}}
 
-Ubiquitin's Cα B factors drive the colour of every representation through the
-`Color Attribute Map` node, with the loop radius thickening as the structure turns and
-cross-fades between representations.
+Ubiquitin's B factors colour every representation: one `Set Color` node, fed by
+`Color Matplotlib` over the remapped B factor, sits in front of all three styles. The loop
+radius thickens as the structure turns, with cross-fades between representations.
 
 ProteinMotion maps the same values onto per-residue cartoon thickness and reveals them
 with a staggered delay, and draws a colour legend. Thickness by field, the staggered

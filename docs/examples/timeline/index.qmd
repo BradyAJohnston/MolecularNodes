@@ -64,7 +64,7 @@ its centre.
 | `Colorize(region, c)` | `t.recolor(styles, c, selection=)`: a blend to the new colour |
 | `SetOpacity(region, x)` | `t.fade(style, x)` on a style holding the region |
 | `HydrogenBonds(p, ...)` | `mol.calculations.hbonds(...)` and the `Style HBonds` node |
-| `ColorByProperty(p, values)` | `color=lambda: mg.ColorAttributeMap(name=, min=, max=)` |
+| `ColorByProperty(p, values)` | `mg.SetColor(atoms, color=mg.ColorMatplotlib(mg.FieldRemap(mg.BFactor())))` |
 | `PlayTrajectory(p, start=, end=)` | `mol.play(start, end)` |
 | `Text(...)`, `region.callout(...)` | `title(mol, ...)` (2D label), `callout(mol, selection, ...)` (3D label at the selection's centre with a pointer) |
 | `Distance(a, b)` | `mol.annotations.add_com_distance(...)` |

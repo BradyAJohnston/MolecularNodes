@@ -20,21 +20,31 @@ from _common import (
     title,
 )
 import molecularnodes as mn
+from molecularnodes.nodes import geometry as mg
 
 MUTED = "#9eafc4"
 
 canvas = make_canvas()
-p = mn.Molecule.fetch("1CLL")
+mol = mn.Molecule.fetch("1CLL", hide="not protein")
+mat = mn.material.Default().material
 helix, lobe = "protein and resid 69-88", "protein and resid 5-38"
-p.set_color("#8299ad")
-p.add_style("cartoon", selection=f"{helix} or {lobe}")
-p.add_style("cartoon", selection=f"protein and not ({helix} or {lobe})")
-p.add_style("ribbon", selection="protein")
-p.add_style("ball_and_stick", selection="protein")
-p.add_style("surface", selection="protein")
-cartoon, cartoon_ctx, ribbon, sticks, surface = list(p.styles)
+mol.set_color("#8299ad")
+
+with mol.tree.reset() as (atoms, join):
+    # the regions and their context are separate styles, so the context can be faded
+    regions = mg.SelectResIDRange(min=69, max=88)
+    regions = mg.SelectResIDRange(or_=regions, min=5, max=38)
+    cartoon = mg.StyleCartoon(atoms, selection=regions.o.selection, material=mat)
+    cartoon_ctx = mg.StyleCartoon(atoms, selection=regions.o.inverted, material=mat)
+    ribbon = mg.StyleRibbon(atoms, material=mat)
+    sticks = mg.StyleBallAndStick(atoms, material=mat)
+    surface = mg.StyleSurface(atoms, material=mat)
+
+    for x in (cartoon, cartoon_ctx, ribbon, sticks, surface):
+        x >> join
+
 styles = [cartoon, cartoon_ctx, ribbon, sticks, surface]
-canvas.look_at(p, viewpoint=(72, 0, 12), margin=0.35)
+canvas.look_at(mol, viewpoint=(72, 0, 12), margin=0.35)
 
 chapters = {}
 for n, (name, head, detail) in enumerate(
@@ -69,14 +79,18 @@ for n, (name, head, detail) in enumerate(
 ):
     chapters[name] = (
         title(
-            p, f"{n:02d} / {name.upper()}", position=(0.06, 0.055), size=24, color=TEAL
+            mol,
+            f"{n:02d} / {name.upper()}",
+            position=(0.06, 0.055),
+            size=24,
+            color=TEAL,
         ),
-        title(p, head, position=(0.06, 0.103), size=62),
-        title(p, detail, position=(0.06, 0.925), size=23, color=MUTED),
+        title(mol, head, position=(0.06, 0.103), size=62),
+        title(mol, detail, position=(0.06, 0.925), size=23, color=MUTED),
     )
-identity = title(p, "CALMODULIN · 1CLL", position=(0.72, 0.055), size=23, color=MUTED)
+identity = title(mol, "CALMODULIN · 1CLL", position=(0.72, 0.055), size=23, color=MUTED)
 badges = {
-    name: title(p, name, position=(0.72, 0.83), size=34, color=color)
+    name: title(mol, name, position=(0.72, 0.83), size=34, color=color)
     for name, color in (
         ("Cartoon", TEAL),
         ("Ribbon", BLUE),
@@ -85,7 +99,7 @@ badges = {
     )
 }
 note = callout(
-    p,
+    mol,
     helix,
     "Central helix|Calmodulin · residues 69–88",
     offset=(-260, 40),
@@ -126,11 +140,11 @@ with canvas.timeline() as t:
     heading(t, "Color + transparency")
     # PM: Colorize(helix, TEAL, residue_delay=0.065), Colorize(lobe, GOLD, ...);
     # the colour blends in without the per-residue stagger
-    regions = [cartoon, ribbon, sticks, surface]
+    recolored = [cartoon, ribbon, sticks, surface]
     t.play(
         [
-            t.recolor(regions, TEAL, selection=helix),
-            t.recolor(regions, GOLD, selection=lobe),
+            t.recolor(recolored, TEAL, selection=helix),
+            t.recolor(recolored, GOLD, selection=lobe),
             canvas.camera.orbit(7),
         ],
         2.5,
@@ -142,7 +156,7 @@ with canvas.timeline() as t:
     # PM: helix.highlight(style="sphere"), highlight(style="box") - no highlight style yet
     t.play(
         [
-            canvas.camera.look_at(p.get_view(helix), margin=0.3),
+            canvas.camera.look_at(mol.get_view(helix), margin=0.3),
             t.fade(cartoon_ctx, 0.05),
         ],
         2.8,
@@ -151,7 +165,7 @@ with canvas.timeline() as t:
     t.play(canvas.camera.orbit(13), 2.6)
     show(t, note, visible=False)
     t.play(
-        [canvas.camera.look_at(p, margin=0.35), t.fade(cartoon_ctx, 1.0)],
+        [canvas.camera.look_at(mol, margin=0.35), t.fade(cartoon_ctx, 1.0)],
         2.5,
     )
 
@@ -166,7 +180,7 @@ nmr = mn.Molecule.fetch("1CFC")
 align_frames(nmr, "name CA")
 nmr.set_color("#8299ad")
 nmr.add_style("cartoon", selection="protein")
-p.object.hide_render = True
+mol.object.hide_render = True
 canvas.look_at(nmr, viewpoint=(72, 0, 12), margin=0.35)
 nmr_identity = title(
     nmr, "CALMODULIN · 1CFC", position=(0.72, 0.055), size=23, color=MUTED

@@ -1097,7 +1097,7 @@ class Focus(Clip):
     label = "focus"
 
     def __init__(
-        self, camera: "Camera", target, fstop: float = 2.8, run_time=None, easing=None
+        self, camera: "Camera", target, fstop: float = 0.1, run_time=None, easing=None
     ):
         super().__init__(run_time, easing)
         self._camera = camera
@@ -1162,7 +1162,7 @@ class Timeline:
             t.play(canvas.camera.look_at(mol, viewpoint="front"), 1)
             t.play([canvas.camera.orbit(90), t.tween(cartoon.i.loop_radius, 1.2)], 2)
             t.wait(0.5)
-            t.play(canvas.camera.focus(mol.get_view("resid 40-60"), fstop=2), 1)
+            t.play(canvas.camera.focus(mol.get_view("resid 40-60"), fstop=0.05), 1)
         canvas.animation("story.mp4")
 
     A trajectory plays through its own clip, ``traj.play(0, 100)``, which

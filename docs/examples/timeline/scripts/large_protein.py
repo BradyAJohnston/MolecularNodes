@@ -8,23 +8,26 @@ import molecularnodes as mn
 from molecularnodes.nodes import geometry as mg
 
 canvas = make_canvas()
-complex_ = mn.Molecule.fetch("1AON")
-complex_.add_style("cartoon", color=lambda: mg.ColorAttributeRandom(name="chain_id"))
-complex_.add_style(
-    "ball_and_stick", color=lambda: mg.ColorAttributeRandom(name="chain_id")
-)
-cartoon, sticks = complex_.styles[0], complex_.styles[1]
-# PM orients the chaperonin axis vertically from an SVD of the Cα positions;
-# the side viewpoint does the same job for this assembly.
-canvas.look_at(complex_, viewpoint=(80, 0, 17), margin=0.05)
+mol = mn.Molecule.fetch("1AON")
+mat = mn.material.Default().material
+
+with mol.tree.reset() as (atoms, join):
+    atoms = mg.SetColor(atoms, color=mg.ColorAttributeRandom(name="chain_id")).o.atoms
+    cartoon = mg.StyleCartoon(atoms, material=mat)
+    sticks = mg.StyleBallAndStick(atoms, material=mat)
+
+    for x in (cartoon, sticks):
+        x >> join
+
+canvas.look_at(mol, viewpoint=(80, 0, 17), margin=0.05)
 # PM: camera.depth_cue = 0.45 - no depth cue (mist) shortcut yet.
 
 with canvas.timeline() as t:
     t.set_visible(sticks, False)
     t.wait(0.5)
-    t.play(spin(complex_, 180), 4, easing="linear")
+    t.play(spin(mol, 180), 4, easing="linear")
     switch(t, [cartoon, sticks], [sticks])
-    t.play(spin(complex_, 90), 3, easing="linear")
+    t.play(spin(mol, 90), 3, easing="linear")
     t.wait(0.5)
 
 render(canvas, t, "large_protein_complex")

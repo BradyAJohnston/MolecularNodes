@@ -56,7 +56,7 @@ with canvas.timeline(fps=24) as t:
     t.wait(0.25)
     # pull focus onto the site with a shallow depth of field and push in
     t.play(
-        [canvas.camera.focus(site, fstop=0.8), canvas.camera.dolly(1.5)],
+        [canvas.camera.focus(site, fstop=0.03), canvas.camera.dolly(1.5)],
         1.5,
     )
     # play the trajectory while the label shrinks away

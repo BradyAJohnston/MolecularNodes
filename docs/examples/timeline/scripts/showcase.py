@@ -10,6 +10,7 @@ import numpy as np
 from _common import make_canvas, render, spin, switch, world_points
 from MDAnalysis.coordinates.memory import MemoryReader
 import molecularnodes as mn
+from molecularnodes.nodes import geometry as mg
 
 
 def synthetic_motion(xyz, phase):
@@ -31,25 +32,32 @@ u = mda.Universe(pdb)
 original = u.atoms.positions.copy()
 frames = [synthetic_motion(original, phase) for phase in np.linspace(0, 2 * np.pi, 61)]
 u.load_new(np.stack(frames), format=MemoryReader)
-protein = mn.Molecule(u)
-protein.add_style("cartoon", selection="protein").add_style(
-    "ribbon", selection="protein"
-).add_style("ball_and_stick", selection="protein")
-cartoon, ribbon, sticks = list(protein.styles)
-canvas.look_at(protein, viewpoint=(75, 0, -20), margin=0.05)
+mol = mn.Molecule(u)
+mol.hide("not protein")
+mat = mn.material.Default().material
+
+with mol.tree.reset() as (atoms, join):
+    cartoon = mg.StyleCartoon(atoms, material=mat)
+    ribbon = mg.StyleRibbon(atoms, material=mat)
+    sticks = mg.StyleBallAndStick(atoms, material=mat)
+
+    for x in (cartoon, ribbon, sticks):
+        x >> join
+
+canvas.look_at(mol, viewpoint=(75, 0, -20), margin=0.05)
 
 with canvas.timeline() as t:
-    t.set_visible(protein, False)
+    t.set_visible(mol, False)
     # PM: FadeIn(p)
     t.play(t.fade(cartoon, 1.0), 0.8)
-    t.play(spin(protein, 126), 3.2)
+    t.play(spin(mol, 126), 3.2)
     switch(t, [cartoon, ribbon, sticks], [ribbon])
-    t.play(spin(protein, 50, axis="x"), 2)
+    t.play(spin(mol, 50, axis="x"), 2)
     switch(t, [cartoon, ribbon, sticks], [sticks])
     t.play(canvas.camera.orbit(50), 2)
     switch(t, [cartoon, ribbon, sticks], [cartoon])
     # PM: Deform(p, stretch) then Morph(p, original) - needs Morph To Attribute
-    t.play([protein.play(0, 60), spin(protein, 85)], 4, easing="linear")
+    t.play([mol.play(0, 60), spin(mol, 85)], 4, easing="linear")
     t.wait(0.7)
 
 render(canvas, t, "showcase")
