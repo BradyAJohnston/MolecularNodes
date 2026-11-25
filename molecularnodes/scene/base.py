@@ -188,6 +188,11 @@ class Canvas:
         re-running ``mn.Canvas()`` - as a notebook cell does - binds to the
         scene instead of wiping the work in it. ``None`` binds without loading
         anything. Use [](`~mn.Canvas.load_preset`) to reload a preset deliberately.
+    look : str | None, optional
+        Color-management look (contrast preset), or ``None`` for no look. Valid
+        names depend on the view transform, whose prefix (``"AgX - "``) can be left
+        out. Left out altogether, the look is whatever
+        ``view_transform`` leaves it as.
 
     Attributes
     ----------
@@ -255,6 +260,7 @@ class Canvas:
         view_transform: ViewTransform | str | None = None,
         background: Tuple[float, float, float, float] | None = None,
         template: Path | str | None | Unset = _UNSET,
+        look: str | None | Unset = _UNSET,
     ) -> None:
         """
         Initialize a Canvas and prepare the Blender scene.
@@ -276,6 +282,9 @@ class Canvas:
             given. Left out, the "Molecular Nodes" preset is loaded only into a
             scene with no molecules in it. ``None`` binds to the current scene
             without loading anything.
+        look : str | None | Unset, optional
+            Color-management look, or ``None`` for no look; left out, it is
+            whatever ``view_transform`` leaves it as.
         """
         addon.register()
         assets.install()
@@ -301,6 +310,9 @@ class Canvas:
         self.transparent = transparent
         if view_transform is not None:
             self.view_transform = view_transform
+        # valid looks depend on the view transform, so it is set second
+        if not isinstance(look, Unset):
+            self.look = look
         if background is not None:
             self.background = background
 
@@ -763,16 +775,27 @@ class Canvas:
         return self._view_settings.look
 
     @look.setter
-    def look(self, value: str) -> None:
+    def look(self, value: str | None) -> None:
         """
         Set the color-management look (contrast preset).
 
         Parameters
         ----------
-        value : str
-            The look to apply. Valid values depend on the active view transform.
+        value : str | None
+            The look to apply, or ``None`` for no look. Valid values depend on the
+            active view transform, whose prefix can be left out:
+            ``"High Contrast"`` is ``"AgX - High Contrast"`` under AgX.
         """
-        self._view_settings.look = value  # ty: ignore[invalid-assignment]
+        look = "None" if value is None else value
+        try:
+            self._view_settings.look = look  # ty: ignore[invalid-assignment]
+        except TypeError as error:
+            try:
+                prefixed = f"{self._view_settings.view_transform} - {look}"
+                self._view_settings.look = prefixed  # ty: ignore[invalid-assignment]
+            except TypeError:
+                # the error for the name as it was given lists the valid ones
+                raise error from None
 
     @property
     def passes(self) -> list[str]:
@@ -883,13 +906,14 @@ class Canvas:
         value : ViewTransform | str
             The view transform to set. Accepts a ``ViewTransform``, its full name
             (case-insensitive), or its short enum name (e.g. ``"agx"``,
-            ``"filmic_log"``). ``"Standard"`` also clears the look, so that
-            colors come out as specified; set ``look`` afterwards to add one.
+            ``"filmic_log"``). ``"Standard"`` and ``"Khronos"`` also clear the
+            look, so that colors come out as specified; set ``look`` afterwards
+            to add one.
         """
         view_transform = ViewTransform(value)
         self._view_settings.view_transform = view_transform  # ty: ignore[invalid-assignment]
         # Blender carries the preset's contrast look across view transforms
-        if view_transform is ViewTransform.STANDARD:
+        if view_transform in (ViewTransform.STANDARD, ViewTransform.KHRONOS):
             self._view_settings.look = "None"  # ty: ignore[invalid-assignment]
 
     def look_at(
@@ -1332,7 +1356,7 @@ class Canvas:
         with canvas.timeline(fps=24) as t:
             t.play([canvas.camera.orbit(90), t.tween(cartoon.i.loop_radius, 1.0)], 2)
             t.wait(0.5)
-            t.play(canvas.camera.focus(mol.get_view("resid 1-20"), fstop=1.4))
+            t.play(canvas.camera.focus(mol.get_view("resid 1-20"), fstop=0.05))
         print(t)
         display(canvas.snapshot(frame=t.frame_end))
         ```

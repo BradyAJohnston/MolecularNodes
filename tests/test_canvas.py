@@ -78,6 +78,41 @@ def test_standard_view_transform_clears_look():
     assert canvas.look == "Medium High Contrast"
 
 
+def test_khronos_view_transform_clears_look():
+    canvas = mn.Canvas(template="Molecular Nodes")
+    assert canvas.look != "None"
+    canvas.view_transform = "khronos"
+    assert canvas.look == "None"
+
+
+def test_init_look():
+    # applied after the view transform, which would clear it
+    canvas = mn.Canvas(
+        template="Molecular Nodes", view_transform="khronos", look="High Contrast"
+    )
+    assert canvas.view_transform == "Khronos PBR Neutral"
+    assert canvas.look == "High Contrast"
+
+    # left out, the preset's look is kept; None removes it
+    assert mn.Canvas(template="Molecular Nodes").look != "None"
+    canvas = mn.Canvas(template="Molecular Nodes", look=None)
+    assert canvas.view_transform == "AgX"
+    assert canvas.look == "None"
+
+
+def test_look_takes_names_without_the_view_transform_prefix():
+    canvas = mn.Canvas(template="Molecular Nodes", look="High Contrast")
+    assert canvas.look == "AgX - High Contrast"
+    canvas.look = "AgX - Punchy"
+    assert canvas.look == "AgX - Punchy"
+    canvas.look = None
+    assert canvas.look == "None"
+    canvas.look = "Punchy"
+    with pytest.raises(TypeError, match='"Nonsense" not found'):
+        canvas.look = "Nonsense"
+    assert canvas.look == "AgX - Punchy"
+
+
 def test_pixel_size_uses_longer_edge():
     canvas = mn.Canvas(resolution=(100, 200))
     canvas.camera.orthographic = True

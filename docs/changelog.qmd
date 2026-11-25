@@ -9,6 +9,10 @@ title: "Changelog"
 - A storyboard gallery in the docs (`docs/examples/timeline/`): nineteen scripts that reproduce ProteinMotion's examples with the timeline layer, with their renders, each noting what Molecular Nodes cannot do yet.
 - `t.fade(style, value)` and `t.set_visible(style, visible)` on a timeline fade or cut styles with a `Fade Geometry` node added after each style, and `t.recolor(style, color, selection=)` blends styles to a new colour with a `Set Color` and `Color OKLab Mix` node added in front. Each takes an entity (every style), a style from `entity.styles`, a node, or a list.
 - Selection phrases accept `chain A` as well as `chainID A`, as MDAnalysis 2.12 will.
+- `mn.Canvas(look=...)` sets the color-management look, after `view_transform`. `Canvas.look` takes `None` for no look, and AgX and False Color looks without their prefix (`"High Contrast"` for `"AgX - High Contrast"`).
+
+## Changed
+- Setting `Canvas.view_transform` to `Khronos PBR Neutral` also clears the look, as `Standard` does. Set `Canvas.look` afterwards to keep a look.
 
 # v520.3.0 - 2026-11-23
 

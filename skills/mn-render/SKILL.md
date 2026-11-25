@@ -85,7 +85,7 @@ return `None`. The canonical docs versions are in `docs/api/index.qmd` and
 | `transparent` | film transparency (alpha background). |
 | `background` | world background RGBA; shortcut into the `MN_world_shader` node. |
 | `world.hdri_strength` | lighting strength of the preset HDRI. |
-| `view_transform`, `exposure`, `gamma`, `look` | colour management. Blender defaults to AgX; use `"Standard"` when colours must come out as specified. `mn.Canvas(view_transform="Standard")` sets it on construction, and setting `Standard` clears the look. Set `look` afterwards to add contrast back. |
+| `view_transform`, `exposure`, `gamma`, `look` | colour management. Blender defaults to AgX; use `"Standard"` when colours must come out as specified. `mn.Canvas(view_transform="Standard")` sets it on construction, and setting `Standard` or `Khronos` clears the look. Set `look` afterwards, or pass `mn.Canvas(look=...)`, to add contrast back. |
 | `passes` | render passes: combined, z, mist, normal, position, vector, diffuse_color, emit, environment, ambient_occlusion. Setting it disables every pass not listed, so include `combined` and `z`. |
 | `pixel_size` | size of one rendered pixel in nm, for scale bars. Exact for an orthographic camera; at the mid-depth of the entities for perspective. |
 | `frame`, `frame_start`, `frame_end`, `frame_range`, `fps` | timeline. Setting `frame` uses `frame_set`, so trajectories update. |
