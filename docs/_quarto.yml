@@ -230,7 +230,8 @@ quartodoc:
     desc: Control settings for the Blender scene through the `Canvas` object.
     contents:
     - Canvas
-    - scene.camera
+    - name: scene.camera
+      include_imports: true
     - scene.compositor.CompositorTree
     - scene.recorder.FrameRecorder
     - scene.world.WorldTree
