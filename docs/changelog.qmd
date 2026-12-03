@@ -2,6 +2,11 @@
 title: "Changelog"
 ---
 
+# v520.3.1 - UNRELEASED
+
+## Fixed
+- Biological assemblies from mmCIF files whose operator expressions combine groups, such as `(1-60)(61-88)`, or mix single IDs and ranges in a group, such as `(61,62,69-88)`, place every copy. Before, only one operator of each combination was applied, which stacked copies on top of each other in capsids such as 1M4X.
+
 # v520.3.0 - 2026-11-23
 
 ## Added

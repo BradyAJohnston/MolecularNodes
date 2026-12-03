@@ -50,7 +50,7 @@ def test_get_transformations(pdb_id, format):
     check_transformations(test_transformations, atoms, ref_assembly)
 
 
-@pytest.mark.parametrize("assembly_id", [str(i + 1) for i in range(5)])
+@pytest.mark.parametrize("assembly_id", [str(i + 1) for i in range(6)])
 def test_get_transformations_cif(assembly_id):
     """
     Compare an assembly built from transformation information in
@@ -71,6 +71,27 @@ def test_get_transformations_cif(assembly_id):
     test_parser = pdbx.CIFAssemblyParser(cif_file)
 
     test_transformations = test_parser.get_transformations(assembly_id)
+
+    check_transformations(test_transformations, atoms, ref_assembly)
+
+
+@pytest.mark.parametrize(
+    "expression", ["(1,2,6-10)", "(1-3,X0)", "(1,2)(3-5)", "(P)(X0)(1-3,7)"]
+)
+def test_get_transformations_cif_expressions(expression):
+    """
+    Operator groups that mix single IDs with ranges, and products of groups,
+    match the assemblies built in Biotite.
+    """
+    cif_file = biotite_cif.CIFFile().read(join(DATA_DIR, "1f2n.cif"))
+    assembly_gen = cif_file.block["pdbx_struct_assembly_gen"]
+    expressions = assembly_gen["oper_expression"].as_array(str)
+    expressions[0] = expression
+    assembly_gen["oper_expression"] = expressions
+    atoms = biotite_cif.get_structure(cif_file, model=1, use_author_fields=False)
+    ref_assembly = biotite_cif.get_assembly(cif_file, model=1, assembly_id="1")
+
+    test_transformations = pdbx.CIFAssemblyParser(cif_file).get_transformations("1")
 
     check_transformations(test_transformations, atoms, ref_assembly)
 
