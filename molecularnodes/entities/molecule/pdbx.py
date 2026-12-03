@@ -375,12 +375,13 @@ class CIFAssemblyParser:
 
             affected_chain_ids = asym_id_expr.split(",")
 
-            for i, operation in enumerate(operations):
-                # for op_step in operation:
+            for operation in operations:
                 matrices.append(
                     {
                         "chain_ids": affected_chain_ids,
-                        "matrix": transformation_dict[operation[0]].tolist(),
+                        "matrix": _compose_operation(
+                            transformation_dict, operation
+                        ).tolist(),
                         "pdb_model_num": pdb_model_num,
                     }
                 )
@@ -428,11 +429,27 @@ def _extract_matrices(category, scale=True):
     return dict(zip(category["id"].as_array(str), matrices))
 
 
+def _compose_operation(transformation_dict, operation):
+    """
+    Combine the steps of one operation, given in the order they are applied,
+    into a single 4x4 matrix.
+    """
+    matrix = transformation_dict[operation[0]]
+    for op_id in operation[1:]:
+        matrix = transformation_dict[op_id] @ matrix
+    return matrix
+
+
 def _parse_operation_expression(expression):
     """
     Get successive operation steps (IDs) for the given
     ``oper_expression``.
     Form the cartesian product, if necessary.
+
+    Each parenthesised group is one set of operation IDs, and the groups are
+    applied from right to left (``_pdbx_struct_assembly_gen.oper_expression``
+    in the PDBx/mmCIF dictionary). Adapted from biotite's
+    ``biotite.structure.io.pdbx.convert._parse_operation_expression``.
     """
     # Split groups by parentheses:
     # use the opening parenthesis as delimiter
@@ -443,27 +460,19 @@ def _parse_operation_expression(expression):
     expressions_per_step.reverse()
 
     operations = []
-    for expr in expressions_per_step:
-        if "-" in expr:
-            if "," in expr:
-                for gexpr in expr.split(","):
-                    if "-" in gexpr:
-                        first, last = gexpr.split("-")
-                        operations.append(
-                            [str(id) for id in range(int(first), int(last) + 1)]
-                        )
-                    else:
-                        operations.append([gexpr])
-            else:
+    for one_step_expr in expressions_per_step:
+        one_step_op_ids = []
+        for expr in one_step_expr.split(","):
+            if "-" in expr:
                 # Range of operation IDs, they must be integers
                 first, last = expr.split("-")
-                operations.append([str(id) for id in range(int(first), int(last) + 1)])
-        elif "," in expr:
-            # List of operation IDs
-            operations.append(expr.split(","))
-        else:
-            # Single operation ID
-            operations.append([expr])
+                one_step_op_ids.extend(
+                    str(id) for id in range(int(first), int(last) + 1)
+                )
+            else:
+                # Single operation ID
+                one_step_op_ids.append(expr)
+        operations.append(one_step_op_ids)
 
     # Cartesian product of operations
     return list(itertools.product(*operations))
