@@ -71,7 +71,10 @@ Each style is a node group in the object's Geometry Nodes tree. The [node docume
 The Python API creates the same objects and node trees as the GUI. Create a `Canvas` first, which sets up the scene, then load, style and render molecules:
 
 ```python
-import molecularnodes as mn
+#import molecularnodes as mn # for Blender under 4.2 (no Extensions)
+import importlib
+mn = importlib.import_module("bl_ext.blender_org.molecularnodes")
+
 
 canvas = mn.Canvas(mn.scene.Cycles(samples=32), resolution=(720, 480))
 
