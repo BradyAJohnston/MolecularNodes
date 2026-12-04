@@ -1,100 +1,36 @@
-import math
-from collections.abc import Generator
-from contextlib import contextmanager
-from typing import Any, Literal, NamedTuple, cast
+from typing import Any, Literal, cast
 import bpy
-import numpy as np
-from bpy.types import CompositorNodeTree
 from nodebpy import compositor as c
-from nodebpy.builder import ColorSocket, TreeBuilder
-from ..blender import utils as blender_utils
 from ..nodes.compositor import ConeShadow, Illustrate
+from ..scenebpy import compositor
+from ..scenebpy.compositor import _links, add_view_layer_aov
 from ..session import get_session
 
 annotations_image = "mn_annotations"
 
 
-def add_view_layer_aov(
-    view_layer: bpy.types.ViewLayer, name: str, type: Literal["VALUE", "COLOR"]
-) -> bpy.types.AOV:
-    """Add a named AOV pass to the view layer, returning the existing one if
-    the name is already taken."""
-    aov = view_layer.aovs.get(name)
-    if aov is None:
-        aov = view_layer.aovs.add()
-        aov.name = name
-    aov.type = type
-    return aov
-
-
-def _links(socket: bpy.types.NodeSocket) -> bpy.types.NodeLinks:
-    """The links of a socket, which the bpy stubs type as optional."""
-    links = socket.links
-    assert links is not None
-    return links
-
-
-def _entity_corner_depths(scene: bpy.types.Scene) -> list[float]:
-    """Camera depths, in world units, of the bounding-box corners of every
-    entity object in the scene (evaluated, so styles count)."""
-    from mathutils import Vector
-
-    camera = scene.camera
-    if camera is None:
-        return []
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    origin = camera.matrix_world.translation
-    forward = camera.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))
-    forward.normalize()
-    depths = []
+def _entity_objects() -> list[bpy.types.Object]:
+    """The objects of the session's entities, skipping any that have gone."""
+    objects = []
     for entity in get_session().entities.values():
         try:
             obj = entity.object
         except Exception:
             continue
-        if obj is None:
-            continue
-        evaluated = obj.evaluated_get(depsgraph)
-        corners = [evaluated.matrix_world @ Vector(c) for c in evaluated.bound_box]
-        if len({corner.to_tuple() for corner in corners}) > 1:
-            depths.extend((corner - origin).dot(forward) for corner in corners)
-        else:
-            # the bounding box misses point clouds, such as Style Spheres
-            points = blender_utils.evaluated_points(obj)
-            depths.extend(((points - np.array(origin)) @ np.array(forward)).tolist())
-    return depths
+        if obj is not None:
+            objects.append(obj)
+    return objects
 
 
 def _depth_range(scene: bpy.types.Scene) -> tuple[float, float]:
     """(near, far) camera depth of the entities in the scene, falling back to
     the camera clipping range."""
-    depths = _entity_corner_depths(scene)
-    if depths and max(depths) > min(depths):
-        return max(min(depths), 0.0), max(depths)
-    camera = scene.camera
-    if camera is None:
-        return 0.0, 100.0
-    data = cast(bpy.types.Camera, camera.data)
-    return data.clip_start, data.clip_end
+    return compositor.depth_range(scene, _entity_objects())
 
 
 def _pixel_size(scene: bpy.types.Scene) -> float:
-    """Width of one rendered pixel in nanometres at the entities in the scene:
-    from the orthographic scale, or the field of view at the mid-depth of the
-    entities for a perspective camera."""
-    camera = scene.camera
-    render = scene.render
-    pixels = max(render.resolution_x, render.resolution_y)
-    pixels *= render.resolution_percentage / 100.0
-    if camera is None or pixels <= 0:
-        return 0.1
-    data = cast(bpy.types.Camera, camera.data)
-    if data.type == "ORTHO":
-        width = data.ortho_scale
-    else:
-        near, far = _depth_range(scene)
-        width = 2.0 * (near + far) / 2.0 * math.tan(data.angle / 2.0)
-    return width / pixels
+    """Width of one rendered pixel in nanometres at the entities in the scene."""
+    return compositor.pixel_size(scene, _entity_objects())
 
 
 # shading source for `CompositorTree.illustrate()` -> (view layer pass
@@ -125,13 +61,6 @@ def update_cone_shadows(scene: bpy.types.Scene) -> None:
                 pixel_size.default_value = _pixel_size(scene)
 
 
-class ResetCompositorSockets(NamedTuple):
-    """The sockets to build between, as returned by `CompositorTree.reset()`."""
-
-    image: ColorSocket
-    output: ColorSocket
-
-
 def _annotations_image() -> bpy.types.Image:
     """The placeholder image annotations are drawn into, created on demand."""
     image = bpy.data.images.get(annotations_image)
@@ -140,7 +69,7 @@ def _annotations_image() -> bpy.types.Image:
     return image
 
 
-class CompositorTree(TreeBuilder[CompositorNodeTree]):
+class CompositorTree(compositor.CompositorTree):
     """Builder for the scene's compositor node tree.
 
     Mirrors :class:`~molecularnodes.entities.base.MolecularTree`: use it as a
@@ -155,6 +84,9 @@ class CompositorTree(TreeBuilder[CompositorNodeTree]):
         image >> c.Glare.bloom() >> output
     canvas.compositor.add_annotations()
     ```
+
+    :meth:`reset` discards the annotation overlay along with the rest of the
+    tree, which :meth:`add_annotations` restores.
 
     Execution settings for the render-time compositor are exposed as
     properties: :attr:`device`, :attr:`precision`, :attr:`denoise_device`,
@@ -172,141 +104,6 @@ class CompositorTree(TreeBuilder[CompositorNodeTree]):
     ``add_vignette()``) that build common effects in one call, but for now
     effects are composed by the user directly.
     """
-
-    def __init__(self, scene: bpy.types.Scene) -> None:
-        self._scene = scene
-        if scene.compositing_node_group is None:
-            scene.compositing_node_group = bpy.data.node_groups.new(
-                "Compositor Nodes", "CompositorNodeTree"
-            )
-        assert scene.compositing_node_group is not None
-        super().__init__(scene.compositing_node_group)
-
-    def _wrap(self, socket: bpy.types.NodeSocket) -> ColorSocket:
-        """Wrap an existing Blender socket as a socket bound to this tree."""
-        wrapped = ColorSocket(socket)
-        wrapped._tree = self
-        return wrapped
-
-    def _render_layers_node(self) -> bpy.types.Node:
-        """The Render Layers node feeding the tree, adding it if it is missing."""
-        for node in self.tree.nodes:
-            if node.bl_idname == "CompositorNodeRLayers":
-                return node
-        return self.tree.nodes.new("CompositorNodeRLayers")
-
-    @property
-    def device(self) -> str:
-        """Device the compositor executes on: ``"CPU"`` or ``"GPU"``.
-
-        Blender defaults to ``"GPU"``. Set to ``"CPU"`` on headless machines
-        without a GPU, where GPU compositing aborts the render.
-        """
-        return self._scene.render.compositor_device
-
-    @device.setter
-    def device(self, value: str) -> None:
-        self._scene.render.compositor_device = value.upper()  # ty: ignore[invalid-assignment]
-
-    @property
-    def precision(self) -> str:
-        """Precision the compositor executes at: ``"AUTO"`` or ``"FULL"``.
-
-        ``"AUTO"`` uses reduced precision for final renders; ``"FULL"`` always
-        uses full precision.
-        """
-        return self._scene.render.compositor_precision
-
-    @precision.setter
-    def precision(self, value: str) -> None:
-        self._scene.render.compositor_precision = value.upper()  # ty: ignore[invalid-assignment]
-
-    @property
-    def denoise_device(self) -> str:
-        """Device Denoise nodes execute on: ``"AUTO"``, ``"CPU"`` or ``"GPU"``."""
-        return self._scene.render.compositor_denoise_device
-
-    @denoise_device.setter
-    def denoise_device(self, value: str) -> None:
-        self._scene.render.compositor_denoise_device = value.upper()  # ty: ignore[invalid-assignment]
-
-    @property
-    def denoise_preview_quality(self) -> str:
-        """Denoise node quality in preview renders: ``"HIGH"``, ``"BALANCED"``
-        or ``"FAST"``."""
-        return self._scene.render.compositor_denoise_preview_quality
-
-    @denoise_preview_quality.setter
-    def denoise_preview_quality(self, value: str) -> None:
-        self._scene.render.compositor_denoise_preview_quality = value.upper()  # ty: ignore[invalid-assignment]
-
-    @property
-    def denoise_final_quality(self) -> str:
-        """Denoise node quality in final renders: ``"HIGH"``, ``"BALANCED"``
-        or ``"FAST"``."""
-        return self._scene.render.compositor_denoise_final_quality
-
-    @denoise_final_quality.setter
-    def denoise_final_quality(self, value: str) -> None:
-        self._scene.render.compositor_denoise_final_quality = value.upper()  # ty: ignore[invalid-assignment]
-
-    @property
-    def image(self) -> ColorSocket:
-        """The rendered image to build the compositor chain from.
-
-        ```python
-        with canvas.compositor as tree:
-            tree.image >> c.Glare() >> tree.output
-        ```
-        """
-        return self._wrap(self._render_layers_node().outputs["Image"])
-
-    @property
-    def output(self) -> ColorSocket:
-        """The final image output of the tree, adding it if it is missing.
-
-        ```python
-        with canvas.compositor as tree:
-            tree.clear() # remove all nodes and interface items
-            tree.image >> c.Glare() >> tree.output
-        ```
-        """
-        interface = self.tree.interface
-        assert interface is not None
-        for item in interface.items_tree:
-            if (
-                isinstance(item, bpy.types.NodeTreeInterfaceSocket)
-                and item.in_out == "OUTPUT"
-                and item.socket_type == "NodeSocketColor"
-            ):
-                return self._wrap(self._output_node().inputs[item.identifier])
-        return self.outputs.color("Image")
-
-    @contextmanager
-    def reset(self) -> Generator[ResetCompositorSockets]:
-        """Clear the tree back to a default state and build within it.
-
-        Discards the existing tree — including any annotation overlay, which can
-        be restored with :meth:`add_annotations`. Use ``with canvas.compositor``
-        instead to append to the existing tree.
-
-        ```python
-        with canvas.compositor.reset() as (image, output):
-            image >> c.Glare.bloom(strength=2.0) >> output
-        ```
-        """
-        with self:
-            self.clear()
-            render = c.RenderLayers()
-            output = self.outputs.color("Image")
-            # default passthrough so an empty reset still renders the raw image
-            render.o.image >> output
-            yield ResetCompositorSockets(render.o.image, output)
-
-    def clear(self) -> None:
-        self.tree.nodes.clear()
-        if self.tree.interface:
-            self.tree.interface.clear()
 
     def add_annotations(self) -> None:
         """Composite Molecular Nodes annotations on top of the current output.
@@ -355,22 +152,6 @@ class CompositorTree(TreeBuilder[CompositorNodeTree]):
             for to_socket in consumers:
                 self.tree.links.new(rl_node.outputs["Image"], to_socket)
             self.tree.nodes.remove(node)
-
-    def _insert_after_render(self, node) -> None:
-        """Re-route every consumer of the rendered image to read from ``node``
-        instead (the annotation overlay, or the output itself), or feed the
-        output when nothing consumed it. Call inside ``with self``."""
-        rl_node = self._render_layers_node()
-        consumers = [
-            to_socket
-            for link in _links(rl_node.outputs["Image"])
-            if link.to_node != node.node and (to_socket := link.to_socket) is not None
-        ]
-        if consumers:
-            for to_socket in consumers:
-                self.tree.links.new(node.node.outputs[0], to_socket)
-        else:
-            node >> self.output
 
     def illustrate(
         self,

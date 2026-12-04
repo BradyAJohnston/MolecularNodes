@@ -34,10 +34,11 @@ molecularnodes/
   entities/      Molecule (biotite / MDAnalysis backed), density, ensemble, mvs, reload
   nodes/         node groups as nodebpy Python: geometry/, geometry/_shared/, shader/, materials/, compositor/
   assets/        resources.blend (tracked); nodes.blend is BUILT from nodes/ and gitignored
-  scene/         Canvas, camera, engines, world, compositor, recorder
+  scenebpy/      molecule-free scene control: Canvas, camera, engines, world, compositor, recorder, framing; imports nothing from MN
+  scene/         what MN adds to scenebpy: entities, annotations, illustrate(), the preset; `mn.scene` paths
   ui/            Blender operators, panels, properties, preferences
   blender/       low-level bpy helpers (mesh, collections)
-  material.py, color.py, framing.py, download.py, session.py, handlers.py
+  material.py, color.py, download.py, session.py, handlers.py
 tests/           pytest suite; snapshots in tests/__snapshots__; small structures cached in tests/data
 docs/            Quarto site; docs/generate.py regenerates node pages from the built blend
 skills/          agent skills
