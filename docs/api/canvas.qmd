@@ -180,6 +180,16 @@ canvas.look_at(t2, (90, 0, 45))
 canvas.snapshot()
 ```
 
+## Save the Blender Project
+
+To keep the scene for later editing in Blender, save it as a `.blend` file:
+
+```python
+canvas.save("scene.blend")
+```
+
+If the file already exists, pass overwrite=True to replace it.
+
 ## Render Settings
 
 The [](`~mn.Canvas`) exposes the most commonly tweaked render settings as plain
