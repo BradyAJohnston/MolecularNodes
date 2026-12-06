@@ -1166,6 +1166,24 @@ class Canvas:
             raise ValueError(f"File '{path}' is not a valid .blend file.")
         bpy.ops.wm.open_mainfile(filepath=str(file_path.resolve()))
         self._scene_changed()
+        
+    def save(self, path: str | Path, *, overwrite: bool = False) -> None:
+        """
+        Save the current scene to a .blend file.
+
+        Parameters
+        ----------
+        path : str | Path
+            The file path to save the .blend file to.
+        overwrite : bool, default False
+            Whether to overwrite the file if it already exists.
+        """
+        file_path = Path(path) if isinstance(path, str) else path
+        if file_path.suffix != ".blend":
+            raise ValueError(f"File '{path}' must have the extension '.blend'.")
+        if file_path.exists() and not overwrite:
+            raise FileExistsError(f"File '{path}' already exists. Use overwrite=True to overwrite.")
+        bpy.ops.wm.save_as_mainfile(filepath=str(file_path.resolve()))
 
     def _render_still(
         self,

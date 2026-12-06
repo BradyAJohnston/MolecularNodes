@@ -112,6 +112,15 @@ def test_load_blend():
     with pytest.raises(ValueError):
         mn.Canvas(template="x")
 
+def test_canvas_save(canvas, tmp_path):
+    path = tmp_path / "scene.blend"
+    canvas.resolution = (640, 480)
+    canvas.save(path)
+
+    canvas.resolution = (320, 240)
+    canvas.load(path)
+
+    assert canvas.resolution == (640, 480)
 
 def test_animation_settings(canvas):
     # Test FPS
