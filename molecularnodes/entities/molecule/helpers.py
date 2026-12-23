@@ -5,6 +5,7 @@ synchronization, and attribute metadata collection.
 """
 
 import logging
+import weakref
 from typing import Optional
 import databpy as db
 import numpy as np
@@ -96,6 +97,9 @@ class FrameManager:
         # universe frame -> unit cell dimensions (Å, degrees) of the frames in
         # the caches, or None for a frame without a box
         self._boxes: dict[int, Optional[np.ndarray]] = {}
+        # the trajectory reader the caches were read from, held weakly so a
+        # replaced reader (and its in-memory coordinates) can be freed
+        self._cached_reader: Optional[weakref.ref] = None
         # attributes Molecular Nodes creates itself, which other `ts.data`
         # keys must not overwrite (`bond_type` is stored on the edges)
         self._builtin_names = {
@@ -105,6 +109,27 @@ class FrameManager:
             *getattr(trajectory, "_att_names", ()),
             *getattr(trajectory, "_blender_attributes", {}),
         }
+
+    def clear_cache(self) -> None:
+        """Drop every cached frame, so the next update reads them afresh."""
+        self.caches.clear()
+        self._boxes.clear()
+        self._cached_reader = None
+
+    def _check_reader(self) -> None:
+        """Clear the caches if the universe's trajectory reader was replaced
+        since they were filled, e.g. by `Universe.load_new`, whose frames would
+        otherwise mix with the old reader's, and record its frame count."""
+        reader = self.trajectory.universe.trajectory
+        cached = self._cached_reader() if self._cached_reader is not None else None
+        if cached is reader:
+            return
+        self.clear_cache()
+        self._cached_reader = weakref.ref(reader)
+        # the manual frame is clamped to the recorded count
+        n_frames = self.n_frames
+        if n_frames is not None and self.trajectory.props.n_frames != n_frames:
+            self.trajectory.props.n_frames = n_frames
 
     @property
     def attribute_caches(self) -> dict[str, dict[int, np.ndarray]]:
@@ -397,6 +422,7 @@ class FrameManager:
         dict[str, np.ndarray]
             Values by attribute name
         """
+        self._check_reader()
         values = self._read_frame(frame)
         self._trim_cache([frame])
         for name, value in values.items():
@@ -416,6 +442,7 @@ class FrameManager:
         cache_ahead : bool, default=True
             Whether to cache next frame for interpolation
         """
+        self._check_reader()
         frames_to_cache = self._frames_to_cache(frame, cache_ahead)
         self._trim_cache(frames_to_cache)
 

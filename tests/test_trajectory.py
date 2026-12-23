@@ -560,6 +560,46 @@ class TestTrajectory:
         traj.frame = 1.5
         assert np.array_equal(traj.named_attribute("near"), near_1)
 
+    @pytest.mark.parametrize(
+        "frame, average, expected_frames",
+        [
+            (2, 0, [2]),  # frame 2 as it is
+            (1.5, 0, [1, 2]),  # half-way between frames 1 and 2
+            (2, 1, [1, 2, 3]),  # frame 2 averaged with its neighbours
+        ],
+    )
+    def test_replaced_trajectory_not_read_from_cache(
+        self, frame: float, average: int, expected_frames: list[int]
+    ):
+        # replacing the universe's trajectory (as `load_new` does) must not
+        # leave frames of the old one in the cache, which interpolation and
+        # averaging read from, and the manual frame must not be clamped to the
+        # old frame count
+        u = mda.Universe(data_dir / "md_ppr/box.gro")
+        traj = mn.entities.Molecule(u)
+        traj.update_with_scene = False
+        positions = _atoms(u).positions
+        old = np.stack([positions + np.float32([i * 10, 0, 0]) for i in range(4)])
+        new = np.stack([positions + np.float32([0, i * 10, 0]) for i in range(4)])
+        u.load_new(old, format=mda.coordinates.memory.MemoryReader, order="fac")
+        traj.interpolate, traj.average = True, average
+        traj.frame = frame
+        u.load_new(new, format=mda.coordinates.memory.MemoryReader, order="fac")
+        traj.frame = 0
+        traj.frame = frame
+        expected = new[expected_frames].mean(axis=0) * traj.world_scale
+        assert np.allclose(traj.position, expected, atol=1e-5)
+
+    def test_reset_playback_clears_cache(self, universe):
+        traj = mn.entities.Molecule(universe)
+        traj.update_with_scene = False
+        traj.subframes, traj.interpolate = 1, True
+        traj.frame = 3
+        assert traj.frame_manager.caches
+        traj.reset_playback()
+        assert not traj.frame_manager.caches
+        assert not traj.frame_manager._boxes
+
     def _frame_fcurve(self, traj) -> bpy.types.FCurve:
         animation = traj.object.animation_data
         channelbag = anim_utils.action_get_channelbag_for_slot(
