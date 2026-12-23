@@ -579,8 +579,12 @@ class TestTrajectory:
         traj = mn.entities.Molecule(u)
         traj.update_with_scene = False
         positions = _atoms(u).positions
-        old = np.stack([positions + np.float32([i * 10, 0, 0]) for i in range(4)])
-        new = np.stack([positions + np.float32([0, i * 10, 0]) for i in range(4)])
+        old = np.stack(
+            [positions + np.array([i * 10, 0, 0], dtype=np.float32) for i in range(4)]
+        )
+        new = np.stack(
+            [positions + np.array([0, i * 10, 0], dtype=np.float32) for i in range(4)]
+        )
         u.load_new(old, format=mda.coordinates.memory.MemoryReader, order="fac")
         traj.interpolate, traj.average = True, average
         traj.frame = frame
