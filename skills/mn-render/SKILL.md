@@ -5,21 +5,63 @@ description: How to render images and animations of molecules from a Python scri
 
 # Rendering with Molecular Nodes from a Python script
 
-## 1. Mental model
+## 1. Architecture and data model
 
+Read this first: most of what follows comes from it.
+
+- **A molecule is a mesh.** Each `mn.Molecule` is one Blender mesh object. Atoms are
+  vertices and bonds are edges. Per-atom data (`position`, `Color`, `chain_id`,
+  `res_id`, selections, ...) are named attributes on that mesh. Positions are Å times
+  `world_scale = 0.1`, so 1 Å is 0.1 Blender units.
+- **The universe is the source of truth.** Every molecule is bound to an
+  `MDAnalysis.Universe` (`mol.universe`). Files read by biotite are converted into one
+  as well. The mesh is a view of the universe: when the scene frame changes,
+  `set_frame` moves the universe to the matching frame and writes positions and any
+  updating selections or calculations back onto the mesh. Single-frame structures skip
+  this, so attributes you write on them (such as `position` for an exploded view) stay.
+  On a trajectory, positions are overwritten every frame.
+- **What renders is the evaluated geometry.** A Geometry Nodes modifier on the object
+  turns atoms and bonds into geometry using MN's node groups (`Style Cartoon`,
+  `Set Color`, ...). An empty tree renders nothing. To change the picture, change the
+  attributes on the mesh or the node tree. `look_at` frames the evaluated geometry, so
+  a molecule with one chain styled is framed on that chain. The modifier is named
+  `"Molecular Nodes"` (with a space); reach its tree with `mol.node_group` or
+  `mol.tree` rather than `obj.modifiers[...]`.
+- **Two ways to build the tree.** `add_style()` adds a preset branch per call: a style
+  node, plus colour and selection nodes as needed. `with mol.tree.reset() as (atoms,
+  join):` clears the tree and builds it by hand with nodebpy `>>` syntax, which reaches
+  any node group and keeps references to nodes for changing later. `with mol.tree:`
+  adds to the existing tree instead of clearing it.
 - **One `Canvas`, many entities.** `mn.Canvas` wraps the active Blender scene: engine,
-  resolution, camera, world lighting, compositor and output. Molecules are
-  `mn.Molecule` entities that you load, style and then frame with `canvas.look_at`.
+  resolution, camera, world lighting, compositor and output. Load and style molecules,
+  then frame them with `canvas.look_at`.
 - **Create the Canvas before loading anything.** It loads the Molecular Nodes scene
   preset (camera, lights, world, compositor) into an empty scene. Calling `mn.Canvas()`
   again is safe: it binds to the existing scene and only reloads the preset when the
   scene holds no molecules.
-- **Styles are node trees.** `add_style` builds a small node branch per call; the
-  render shows whatever the evaluated geometry is. `look_at` frames that evaluated
-  geometry, so a molecule with one chain styled is framed on that chain.
-- **Units.** Positions are Å times `world_scale = 0.1`, so 1 Å is 0.1 Blender units.
 - There is no `mn.Trajectory` any more; MD topologies and trajectories load into
   `mn.Molecule` as well.
+
+```python
+import molecularnodes as mn
+from molecularnodes.nodes import geometry as mg
+
+canvas = mn.Canvas()
+mol = mn.Molecule.fetch("1bna")
+mat = mn.material.Default()
+
+# preset branch: material= takes a preset, a datablock or a name; color= a keyword,
+# a colour attribute name, RGBA or a hex string, converted when the tree is built
+mol.add_style("surface", color="#000000", material=mat)
+
+# by hand, replacing the tree. Inputs here are sockets of a real node tree, so pass
+# the datablock (mat.material), not the preset or a material name
+with mol.tree.reset() as (atoms, join):
+    surface = mg.StyleSurface(material=mat.material)
+    atoms >> mg.SetColor(color=mg.ColorCommon()) >> surface >> join
+
+surface.i.quality.default_value = 2  # nodes stay editable after the build
+```
 
 ## 2. Environment for a script
 
@@ -97,7 +139,19 @@ return `None`. The canonical docs versions are in `docs/api/index.qmd` and
   render settings. `canvas.load_preset()` reloads the whole preset.
 - `Cycles(device="GPU")` tries OPTIX, CUDA, METAL, HIP, ONEAPI and falls back to CPU
   with a warning. EEVEE needs a GPU; the GitHub runners do not have one, so CI-facing
-  scripts use Cycles CPU.
+  scripts use Cycles CPU. The first Cycles render on a new GPU type compiles OptiX
+  kernels for several minutes, once; it is not hung.
+- **Depth of field needs tiny f-stops.** Blender takes the aperture radius as
+  `lens * 1e-3 / (2 * fstop)` scene units (the preset's unit scale is 1). Molecular
+  scenes are tens to hundreds of units across, so the preset's 50 mm at f/0.35 is a
+  0.07-unit aperture and shows no blur. Pick a radius of about 1 % of the focus
+  distance and solve for the f-stop: a 70 mm lens focused about 100 units away gave
+  visible blur at f/0.02–0.04 in a user's renders.
+  ```python
+  cam = canvas.camera.camera.data  # the bpy camera
+  cam.dof.use_dof, cam.dof.focus_object = True, mol.object
+  cam.dof.aperture_fstop = cam.lens * 1e-3 / (2 * 0.01 * focus_distance)
+  ```
 - `world.reset()` and `compositor.reset()` remove the preset nodes: after them
   `canvas.background` raises `ValueError` and the annotation overlay is gone
   (`compositor.add_annotations()` restores it).
@@ -115,7 +169,9 @@ u_mol = mn.Molecule(u)  # from an MDAnalysis Universe
 `fetch(code, format=".bcif", cache=download.CACHE_DIR, database="rcsb")`. `load` routes
 single files through biotite and topology plus coordinates through MDAnalysis; `style=`
 is optional and defaults to no style, leaving the tree empty. In tests use the `fetch`
-fixture instead, which loads from `tests/data` and never downloads.
+fixture instead, which loads from `tests/data` and never downloads. `fetch` does not
+fall back between formats, and `.bcif` has been reported to 404 for some entries
+(5ME2), so a batch script should retry with `format=".cif"`.
 
 ## 6. Styles, materials, colour
 
@@ -132,13 +188,16 @@ mol.add_style(
 - **Style names:** `spheres`, `cartoon`, `ribbon`, `surface`, `sticks`, `ball_and_stick`.
   Extra kwargs go to the style node's inputs (`quality`, `scale`, `loop_radius`,
   `sphere`, ...); unknown names raise `TypeError`, unknown style strings `ValueError`.
-  `add_style` returns the molecule, so calls chain.
+  `add_style` returns the molecule, so calls chain. There is no `licorice` style: the
+  ChimeraX/PyMOL licorice look (a thick round backbone tube) is `ribbon`, whose
+  `peptide_radius` defaults to 1.6. `sticks` takes `scale` as the bond radius in Å.
 - **Callable style** (`lambda: mg.StyleX(...)`) builds the node itself, so it cannot be
   combined with `selection`, `material` or kwargs (`TypeError`); `color`, `assembly`
   and `name` are fine.
 - **Selection** is an existing boolean attribute name first, then an MDAnalysis phrase
   (stored as a managed `sel_N` attribute), an `AtomGroup`, or a callable returning a
-  boolean socket (`lambda: mg.IsPeptide() & mg.IsSideChain()`).
+  boolean socket (`lambda: mg.IsPeptide() & mg.IsSideChain()`). `polymer` is not an
+  MDAnalysis keyword; use `protein or nucleic`.
 - **`assembly=True`** instances the style over the file's biological assembly.
 - **Materials.** Presets in `mn.material`: `Default(roughness, ao_distance, ao_exponent)`,
   `AmbientOcclusion(distance, exponent)`, `Flat(outline, threshold, thickness)` (no outline unless `outline=True`),
@@ -150,9 +209,10 @@ mol.add_style(
   `Transparent` needs the blended surface method, which its recipe sets. To swap the
   material on an existing style: `style.i.material.default_value = mat.material`.
 - **Colour.** `color=` takes `"common"`/`"default"` (elements, carbons random per
-  chain), `"plddt"`, the name of an existing *colour* attribute, an RGBA sequence, or a
-  callable returning a colour socket. Any other string warns and applies nothing (this
-  replaced a silent black render). Arrays go on directly with `mol["Color"] = rgba_array`.
+  chain), `"plddt"`, the name of an existing *colour* attribute, a hex string or colour
+  name (`"#00FFCC"`, `"salmon"`, `"pymol:slate"`; see `mn.color.parse_color`), an RGBA
+  sequence, a callable returning a colour socket, or a density entity to sample. Any
+  other string warns and applies nothing (this replaced a silent black render). Arrays go on directly with `mol["Color"] = rgba_array`.
 - **Chain IDs.** `chain_id` is an index into the sorted labels in `mol.props.chain_ids`,
   not the order chains appear in the file.
 - **Large distances in AO.** `AmbientOcclusion` shades by `AO ** exponent`. On large
@@ -249,6 +309,40 @@ canvas.look_at(traj, viewpoint="top", margin=0.35)
 collection for the *Animate Frames* node when the timeline route is not wanted.
 `set_frame` is what the frame-change handler calls; user code sets `canvas.frame`.
 
+**Playing computed coordinates** (a morph, normal modes, a path from another tool):
+load them into the universe as a memory trajectory. The frame manager notices the new
+reader, drops frames it cached from the old one and updates the frame count, so no
+other call is needed:
+
+```python
+from MDAnalysis.coordinates.memory import MemoryReader
+
+mol.universe.load_new(coords, format=MemoryReader, order="fac")  # (frames, atoms, 3), Å
+canvas.frame = canvas.frame_start  # a frame change writes the new positions
+```
+
+`mol.reset_playback()` also clears the cache. Before 520.3.1, a replaced trajectory showed
+stale frames with `interpolate`, `subframes` or `average` on, and the manual `frame`
+was clamped to the old frame count. In that version, clear `mol.frame_manager.caches`
+and `mol.frame_manager._boxes` yourself, and set `mol.props.n_frames`.
+
+Every frame needs every atom, so for atoms you don't move, repeat their positions.
+Hide atoms missing from some states with `mol.hide(mask)` rather than dropping them.
+
+**Morphing between structures.** MN has no morph yet. Linear interpolation (the
+`interpolate` setting, *Animate Frames*) is right between MD frames but wrong between
+conformations with large rotations: rotating subunits shrink through the middle. For
+those:
+
+1. pair atoms across states (e.g. on chain, resid, atom name);
+2. superpose each state onto the parts that don't move;
+3. move each rotating chain or domain by a screw motion (Kabsch rotation about its axis
+   plus a slide along it);
+4. interpolate what remains in the moving frame.
+
+Then install the frames as above. `docs/dev/morphing-and-scripting-feedback.md`
+compares the ChimeraX, PyMOL and add-on approaches.
+
 ## 9. Animations and image sequences
 
 Three routes, pick by what changes between frames:
@@ -271,6 +365,22 @@ Three routes, pick by what changes between frames:
    path was given. `frames_dir=` plus `overwrite=False` resumes an interrupted run.
    All frames must share one resolution.
 3. **A few stills at chosen frames:** `canvas.snapshot(path, frame=f)` in a loop.
+
+Long Cycles animations:
+
+- `canvas.scene.render.use_persistent_data = True` keeps the scene in memory between
+  frames. The preset leaves it off. A user measured turntables about 40 % faster.
+  `Style Surface` still rebuilds every frame.
+- **Several GPUs, or a cluster.** A user found one Blender process per GPU faster than
+  one process across several GPUs. Two ways to split the frames:
+  - stride them: per process, `CUDA_VISIBLE_DEVICES=<i>`, `scene.frame_start = start + i`
+    and `scene.frame_step = n_gpus`;
+  - let processes claim frames, which also works across jobs that share an output folder:
+    write frames with `bpy.ops.render.render(animation=True)`, after setting
+    `render.filepath` to the frames folder, `render.use_overwrite = False` and
+    `render.use_placeholder = True`.
+
+  Either way, encode the frames afterwards. Neither approach is wrapped by `Canvas`.
 
 ## 10. Deterministic renders and tests
 
@@ -380,7 +490,9 @@ density.add_style(
 
 - Styles are `density_surface`, `density_iso_surface` and `density_wire`. `Grids.load`
   takes the same `material` and style inputs with `style=`. Without a `threshold`, the
-  99.5th percentile of the grid is used, so pass the author's contour level.
+  99.5th percentile of the grid is used, which a user found left cryo-EM maps nearly empty, so
+  pass the author's contour level (EMDB lists a recommended one per entry). The default
+  colour is green; pass `color=`.
 - A map and a model from the same deposition share coordinates. Move both by the same
   offset and they stay aligned.
 - `density_iso_surface` draws surfaces at `+threshold` and `-threshold`, so mask a map

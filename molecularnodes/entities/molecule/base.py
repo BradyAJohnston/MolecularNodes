@@ -237,6 +237,9 @@ class Molecule(MolecularEntity):
 
     @frame.setter
     def frame(self, value: float) -> None:
+        # the value is clamped to `props.n_frames`, stale if the trajectory
+        # reader was replaced since the last update
+        self.frame_manager._check_reader()
         self.props.frame = value
 
     @property
@@ -709,12 +712,14 @@ class Molecule(MolecularEntity):
         )
 
     def reset_playback(self) -> None:
-        """Set the playback settings to their default values"""
+        """Set the playback settings to their default values and clear the
+        frame cache, so the next update reads frames afresh"""
         self.subframes = 0
         self.offset = 0
         self.average = 0
         self.correct_periodic = False
         self.interpolate = False
+        self.frame_manager.clear_cache()
 
     @property
     def _blender_attributes(self) -> Dict[str, Callable | str]:

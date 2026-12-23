@@ -5,6 +5,7 @@ title: "Changelog"
 # v520.3.1 - UNRELEASED
 
 ## Fixed
+- Replacing a molecule's trajectory, such as with `mol.universe.load_new(coords)`, no longer shows frames of the old one when `interpolate`, `subframes` or `average` is on, and the manual `frame` is no longer clamped to the old frame count. The frame cache is cleared whenever the universe's trajectory reader changes, and by `reset_playback()`.
 - Biological assemblies from mmCIF files whose operator expressions combine groups, such as `(1-60)(61-88)`, or mix single IDs and ranges in a group, such as `(61,62,69-88)`, place every copy. Before, only one operator of each combination was applied, which stacked copies on top of each other in capsids such as 1M4X.
 
 # v520.3.0 - 2026-11-23
