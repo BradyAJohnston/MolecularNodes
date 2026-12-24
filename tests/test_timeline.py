@@ -506,6 +506,120 @@ def test_dolly_and_zoom(canvas, cartoon_mol):
     assert canvas.camera.lens == pytest.approx(85)
 
 
+def test_dolly_closes_the_distance_in_log_space(canvas, cartoon_mol):
+    cam = canvas.camera
+    with canvas.timeline(fps=10) as t:
+        # rig first so the target sits at the subject's depth
+        t.play(cam.dolly(0.0), run_time=0.1)
+        start, _ = camera_pose(canvas, 2)
+        target = np.array(cam.target.matrix_world.translation)
+        depth = np.linalg.norm(target - start)
+        t.play(cam.dolly(depth / 2), run_time=1, easing="linear")
+    # halfway through, the distance is the geometric mean of the two ends
+    middle, _ = camera_pose(canvas, 7)
+    end, _ = camera_pose(canvas, 12)
+    assert np.linalg.norm(target - middle) == pytest.approx(
+        np.sqrt(depth * depth / 2), rel=1e-4
+    )
+    assert np.linalg.norm(target - end) == pytest.approx(depth / 2, rel=1e-4)
+
+
+def test_a_dolly_through_the_target_eases_linearly(canvas, cartoon_mol):
+    cam = canvas.camera
+    with canvas.timeline(fps=10) as t:
+        t.play(cam.dolly(0.0), run_time=0.1)
+        start, _ = camera_pose(canvas, 2)
+        depth = np.linalg.norm(np.array(cam.target.matrix_world.translation) - start)
+        t.play(cam.dolly(depth * 1.5), run_time=1, easing="linear")
+    middle, _ = camera_pose(canvas, 7)
+    assert np.linalg.norm(middle - start) == pytest.approx(depth * 0.75, rel=1e-4)
+
+
+def test_a_log_dolly_is_two_keys_through_a_driver(canvas, cartoon_mol):
+    cam = canvas.camera
+    with canvas.timeline(fps=10) as t:
+        t.play(cam.dolly(1.0), run_time=1)
+    obj = cam.camera
+    action = obj.animation_data.action
+    for name in ("mn_distance", "mn_log_distance"):
+        fcurve = mn.scene.timeline._find_fcurve(obj, f'["{name}"]', -1)
+        assert fcurve is not None and len(fcurve.keyframe_points) == 2
+    # local z belongs to the driver, never to a keyframe
+    assert mn.scene.timeline._find_fcurve(obj, "location", 2) is None
+    driver = obj.animation_data.drivers.find("location", index=2)
+    assert driver is not None and driver.driver.is_simple_expression
+    assert action is not None
+
+
+def _dolly_halfway(canvas, **kwargs):
+    """Distance to the target halfway through a dolly to half the distance."""
+    cam = canvas.camera
+    timeline = {k: kwargs.pop(k) for k in ("log_distance",) if k in kwargs}
+    with canvas.timeline(fps=10, **timeline) as t:
+        t.play(cam.dolly(0.0), run_time=0.1)
+        start, _ = camera_pose(canvas, 2)
+        target = np.array(cam.target.matrix_world.translation)
+        depth = np.linalg.norm(target - start)
+        t.play(cam.dolly(depth / 2, **kwargs), run_time=1, easing="linear")
+    middle, _ = camera_pose(canvas, 7)
+    return np.linalg.norm(target - middle) / depth
+
+
+def test_a_dolly_can_ease_linearly_per_clip_or_per_timeline(canvas, cartoon_mol):
+    assert _dolly_halfway(canvas, log=False) == pytest.approx(0.75, rel=1e-4)
+
+
+def test_a_timeline_can_default_to_linear_distance(canvas, cartoon_mol):
+    assert _dolly_halfway(canvas, log_distance=False) == pytest.approx(0.75, rel=1e-4)
+    # and a clip can still ask for log
+    canvas.camera.unrig()
+    assert _dolly_halfway(canvas, log_distance=False, log=True) == pytest.approx(
+        np.sqrt(0.5), rel=1e-4
+    )
+
+
+def test_the_log_setting_is_a_constant_key_per_segment(canvas, cartoon_mol):
+    cam = canvas.camera
+    with canvas.timeline(fps=10) as t:
+        t.play(cam.dolly(1.0), run_time=1)
+        t.play(cam.dolly(1.0, log=False), run_time=1)
+        t.play(cam.dolly(-1.0), run_time=1)
+    mode = Channel(cam.camera, '["mn_log"]')
+    assert [mode.value_at(f) for f in (5, 15, 25)] == [1.0, 0.0, 1.0]
+    fcurve = mode.fcurve()
+    assert fcurve is not None
+    assert {p.interpolation for p in fcurve.keyframe_points} == {"CONSTANT"}
+    # where the setting switches, both curves give the same distance, so the
+    # camera does not jump
+    d = Channel(cam.camera, '["mn_distance"]')
+    log_d = Channel(cam.camera, '["mn_log_distance"]')
+    for frame in (11, 21):
+        assert math.exp(log_d.value_at(frame)) == pytest.approx(d.value_at(frame))
+
+
+def test_a_look_at_dive_eases_in_log_space(canvas, cartoon_mol):
+    mol, _ = cartoon_mol
+    cam = canvas.camera
+    with canvas.timeline(fps=10) as t:
+        t.play(cam.look_at(mol, margin=0.4), run_time=0.1)
+        t.play(cam.look_at(mol.get_view("resid 1-10")), run_time=1, easing="linear")
+    d = Channel(cam.camera, '["mn_distance"]')
+    start, end = d.value_at(2), d.value_at(12)
+    assert end < 0.8 * start
+    canvas.frame = 7
+    update_view_layer()
+    assert cam.camera.location.z == pytest.approx(np.sqrt(start * end), rel=1e-4)
+
+
+def test_unrig_removes_the_distance_driver(canvas, cartoon_mol):
+    cam = canvas.camera
+    with canvas.timeline(fps=10) as t:
+        t.play(cam.dolly(1.0), run_time=1)
+    cam.unrig()
+    assert "mn_distance" not in cam.camera
+    assert cam.camera.animation_data is None or not cam.camera.animation_data.drivers
+
+
 def test_move_to(canvas):
     with canvas.timeline(fps=10) as t:
         t.play(canvas.camera.move_to(location=(1, 2, 3), rotation=(90, 0, 45)))
@@ -576,6 +690,42 @@ def test_focus_leaves_the_frames_before_it_alone(canvas, cartoon_mol):
     assert dof.aperture_fstop == pytest.approx(mn.scene.timeline._SHARP_FSTOP)
     canvas.frame = 31
     assert dof.aperture_fstop == pytest.approx(1.4)
+
+
+def test_a_focus_pull_eases_the_aperture_radius(canvas, cartoon_mol):
+    mol, _ = cartoon_mol
+    dof = canvas.camera.camera_data.dof
+    with canvas.timeline(fps=10) as t:
+        t.play(canvas.camera.focus(mol, fstop=0.1), run_time=1, easing="linear")
+    canvas.frame = 6
+    # blur goes as 1 / f-stop, so that is what is halfway at the middle frame
+    sharp = mn.scene.timeline._SHARP_FSTOP
+    expected = 1 / (0.5 / sharp + 0.5 / 0.1)
+    assert dof.aperture_fstop == pytest.approx(expected, rel=1e-4)
+    canvas.frame = 11
+    assert dof.aperture_fstop == pytest.approx(0.1)
+
+
+def test_focus_blur_solves_the_fstop_from_the_focus_distance(canvas, cartoon_mol):
+    mol, _ = cartoon_mol
+    cam = canvas.camera
+    with canvas.timeline(fps=10) as t:
+        t.play(cam.focus(mol, blur=0.02), run_time=1)
+    canvas.frame = 11
+    update_view_layer()
+    centre = mn.scene.timeline.target_centre(mol)
+    distance = (centre - cam.location).dot(mn.scene.camera.as_vector(cam.basis[2]))
+    expected = (cam.lens / 1000) / (2 * 0.02 * distance)
+    assert cam.dof.aperture_fstop == pytest.approx(expected, rel=1e-4)
+    assert "blur 0.02" in repr(cam.focus(mol, blur=0.02))
+
+
+def test_focus_takes_an_fstop_or_a_blur(canvas, cartoon_mol):
+    mol, _ = cartoon_mol
+    with pytest.raises(ValueError, match="not both"):
+        canvas.camera.focus(mol, fstop=0.1, blur=0.02)
+    with pytest.raises(ValueError, match="positive blur"):
+        canvas.camera.focus(mol, blur=0)
 
 
 def test_a_focus_pull_holds_the_framing(canvas, cartoon_mol):

@@ -1318,7 +1318,13 @@ class Canvas:
             overwrite=overwrite,
         )
 
-    def timeline(self, fps: int | None = None, start: int | None = None) -> Timeline:
+    def timeline(
+        self,
+        fps: int | None = None,
+        start: int | None = None,
+        *,
+        log_distance: bool = True,
+    ) -> Timeline:
         """
         Start a storyboard that compiles to keyframes on the scene.
 
@@ -1335,6 +1341,11 @@ class Canvas:
         start : int, optional
             Scene frame the storyboard begins on; the scene's start frame when
             left out.
+        log_distance : bool, default True
+            Whether camera moves that change the camera's distance from its
+            pivot ease it in log space, so a dive zooms by the same percentage
+            on every frame. A clip's own ``log=`` overrides it; in Blender it is
+            the camera's ``mn_log`` property, keyed constant per segment.
 
         Returns
         -------
@@ -1361,7 +1372,7 @@ class Canvas:
         display(canvas.snapshot(frame=t.frame_end))
         ```
         """
-        return Timeline(self, fps=fps, start=start)
+        return Timeline(self, fps=fps, start=start, log_distance=log_distance)
 
     def snapshot(
         self,

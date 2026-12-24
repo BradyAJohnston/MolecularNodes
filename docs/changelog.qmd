@@ -13,6 +13,8 @@ title: "Changelog"
 
 ## Changed
 - Setting `Canvas.view_transform` to `Khronos PBR Neutral` also clears the look, as `Standard` does. Set `Canvas.look` afterwards to keep a look.
+- `canvas.camera.focus()` eases the aperture radius rather than the f-stop, so the blur grows evenly over a pull, and takes `blur=` (the aperture as a fraction of the focus distance) in place of an f-stop.
+- Camera moves that change the camera's distance from its pivot (`dolly`, `look_at`, `move_to`) ease it in log space, so a dive zooms by the same percentage on every frame. It is still two keys: a driver on the camera's local z mixes the `mn_distance` and `mn_log_distance` properties by `mn_log`, which is keyed constant per segment. `log=False` on a clip, or `canvas.timeline(log_distance=False)`, eases linearly instead; a move that reaches or passes the pivot is always linear.
 
 # v520.3.0 - 2026-11-23
 

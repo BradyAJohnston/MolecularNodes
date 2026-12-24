@@ -77,6 +77,7 @@ Clip                run_time, easing, apply(timeline, frame_start, frame_end, ea
   CameraMove        Tween whose end state is solved at play time: LookAt, MoveTo, Dolly
   Orbit             two keys on one Euler component of the pivot, or sampled if the axis has none
   Focus             DOF via a focus empty whose location is tweened, plus f-stop
+                    sampled per frame so 1/f-stop eases; blur= solves the f-stop
 
 Channel             (owner struct, property, index): the unit of keyframing
 ```
@@ -119,7 +120,20 @@ and are composed from the transform channels rather than read from
 The rig is what makes the clips compose. `LookAt` keys the pivot and the
 camera (only the channels that change), `Orbit` keys the pivot's rotation,
 `Dolly` keys the camera's own location, so a dolly during an orbit is two
-clips on disjoint channels rather than a conflict. An orbit about world `z` or
+clips on disjoint channels rather than a conflict.
+
+The camera's local z, its distance from the pivot, is not keyed directly. The
+camera holds it twice, as `mn_distance` and as its natural log
+`mn_log_distance`, and every clip keys both with the same two keys. A driver
+(`d + (exp(l) - d) * m`, a simple expression, so no Python runs) mixes them by
+`mn_log`, which is keyed constant: 1 eases a segment in log space, so a dive
+closes the same percentage of the distance on every frame, as Molecular
+Animation's camera paths do (`molecular-animation-comparison.md`); 0 eases it
+linearly. The two curves agree at every key, so switching between segments
+never jumps. `mn_log` is keyed only where a clip changes it, from the clip's
+`log=` or the timeline's `log_distance`. The cost is that local z cannot be
+grabbed in the viewport, and a dolly with the target off the pivot's axis
+still moves local x and y linearly. An orbit about world `z` or
 the camera's `right` axis (the pivot's local X) changes one Euler component
 and is written as one pair of keys with the easing on it; an orbit about any
 other axis samples the pivot's rotation per frame with continuous Eulers.

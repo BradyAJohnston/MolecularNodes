@@ -43,7 +43,14 @@ from ..blender import utils as blender_utils
 from ..blender.registered import object_props
 from ..entities.base import MolecularEntity
 from ..session import get_session
-from .camera import as_vector
+from .camera import (
+    DISTANCE_PROPERTY,
+    LOG_DISTANCE_PROPERTY,
+    LOG_PROPERTY,
+    MIN_LOG_DISTANCE,
+    as_vector,
+    log_distance,
+)
 
 if TYPE_CHECKING:
     from .base import Canvas
@@ -153,7 +160,8 @@ class Channel:
 
     Anything ``keyframe_insert`` accepts can be a channel - a node socket's
     ``default_value``, an object's ``location[2]``, a camera's
-    ``dof.focus_distance``, an entity's ``mn.frame``.
+    ``dof.focus_distance``, an entity's ``mn.frame``, or a custom property
+    written as its data path, ``'["name"]'``.
     """
 
     owner: bpy.types.bpy_struct
@@ -179,11 +187,22 @@ class Channel:
         suffix = "" if self.index < 0 else f"[{self.index}]"
         return f"{self.id_data.name}:{self.data_path}{suffix}"
 
+    @property
+    def _custom(self) -> str | None:
+        """The name of the custom property this channel is, if it is one."""
+        if self.attr.startswith('["') and self.attr.endswith('"]'):
+            return self.attr[2:-2]
+        return None
+
     def get(self) -> float:
+        if self._custom is not None:
+            return float(self.owner[self._custom])
         value = getattr(self.owner, self.attr)
         return float(value if self.index < 0 else value[self.index])
 
     def _cast(self, value: float):
+        if self._custom is not None:
+            return float(value)
         # F-curves are floats; integer and boolean properties want their own type
         kind = self.owner.bl_rna.properties[self.attr].type
         if kind == "INT":
@@ -194,7 +213,9 @@ class Channel:
 
     def set(self, value: float) -> None:
         value = self._cast(value)
-        if self.index < 0:
+        if self._custom is not None:
+            self.owner[self._custom] = value
+        elif self.index < 0:
             setattr(self.owner, self.attr, value)
         else:
             current = getattr(self.owner, self.attr)
@@ -821,6 +842,25 @@ def _transform_pairs(
     return pairs
 
 
+def _camera_pairs(
+    cam: "Camera", location: Vector, rotation: Euler | None = None, compatible=None
+) -> list[tuple[Channel, float]]:
+    """
+    ``(channel, value)`` pairs putting the rigged camera at a location and
+    rotation relative to its pivot. Local z is driven by the distance
+    properties, so it is written to both of those instead of to ``location``.
+    """
+    obj = cam.camera
+    pairs = [(Channel(obj, "location", i), float(location[i])) for i in range(2)]
+    pairs += [
+        (Channel(obj, f'["{DISTANCE_PROPERTY}"]'), float(location[2])),
+        (Channel(obj, f'["{LOG_DISTANCE_PROPERTY}"]'), log_distance(location[2])),
+    ]
+    if rotation is not None:
+        pairs += _transform_pairs(obj, rotation=rotation, compatible=compatible)
+    return pairs
+
+
 class CameraMove(Tween):
     """
     Ease the camera rig from where it is to a state solved when the clip is
@@ -830,14 +870,24 @@ class CameraMove(Tween):
     clips leave it at the start of this one. Only the channels the move changes
     are keyed, so a move that leaves the pivot alone leaves it free for an
     orbit played at the same time.
+
+    A move that changes the camera's distance from the pivot eases it in log
+    space, or linearly with ``log=False``; left out, the timeline's
+    ``log_distance`` decides. The choice is a constant key on the camera's
+    ``mn_log`` property where the move starts, written only when it changes.
+    A move that starts or ends with the camera at or behind its pivot is
+    linear.
     """
 
     label = "camera"
 
-    def __init__(self, camera: "Camera", run_time=None, easing=None):
+    def __init__(
+        self, camera: "Camera", run_time=None, easing=None, log: bool | None = None
+    ):
         Clip.__init__(self, run_time, easing)
         self._camera = camera
         self._pairs = []
+        self._log = log
 
     def end_state(self) -> list[tuple[Channel, float]]:
         raise NotImplementedError
@@ -849,7 +899,19 @@ class CameraMove(Tween):
             for channel, value in self.end_state()
             if abs(channel.value_at(frame_start) - value) > 1e-9
         ]
-        return super().keys(timeline, frame_start, frame_end, easing)
+        keys = super().keys(timeline, frame_start, frame_end, easing)
+        obj = self._camera.camera
+        distance = Channel(obj, f'["{DISTANCE_PROPERTY}"]')
+        end = next((v for c, v in self._pairs if c.key == distance.key), None)
+        if end is None:
+            return keys
+        log = timeline.log_distance if self._log is None else self._log
+        if min(distance.value_at(frame_start), end) <= MIN_LOG_DISTANCE:
+            log = False
+        mode = Channel(obj, f'["{LOG_PROPERTY}"]')
+        if mode.value_at(frame_start) != float(log):
+            keys += _step_keys([(mode, float(log))], frame_start)
+        return keys
 
     def __repr__(self) -> str:
         return f"<camera.{self.label} {self.run_time:g}s {self.easing}>"
@@ -878,6 +940,7 @@ class _PoseMove(CameraMove):
             target.location.copy(),
             data.clip_end,
             data.ortho_scale,
+            {name: obj[name] for name in (DISTANCE_PROPERTY, LOG_DISTANCE_PROPERTY)},
         )
         try:
             self.pose()
@@ -886,8 +949,8 @@ class _PoseMove(CameraMove):
             pairs = _transform_pairs(
                 pivot, pivot.location, pivot.rotation_euler, compatible=saved[1]
             )
-            pairs += _transform_pairs(
-                obj, obj.location, obj.rotation_euler, compatible=saved[3]
+            pairs += _camera_pairs(
+                cam, obj.location, obj.rotation_euler, compatible=saved[3]
             )
             pairs += _transform_pairs(target, target.location)
             if data.clip_end > saved[5]:
@@ -900,6 +963,8 @@ class _PoseMove(CameraMove):
             obj.location, obj.rotation_euler = saved[2], saved[3]
             target.location = saved[4]
             data.clip_end, data.ortho_scale = saved[5], saved[6]
+            for name, value in saved[7].items():
+                obj[name] = value
 
 
 class LookAt(_PoseMove):
@@ -915,8 +980,9 @@ class LookAt(_PoseMove):
         margin: float = 0.05,
         run_time=None,
         easing=None,
+        log: bool | None = None,
     ):
-        super().__init__(camera, run_time, easing)
+        super().__init__(camera, run_time, easing, log)
         self._target, self._viewpoint, self._margin = target, viewpoint, margin
 
     def pose(self) -> None:
@@ -932,9 +998,15 @@ class MoveTo(_PoseMove):
     label = "move_to"
 
     def __init__(
-        self, camera, location=None, rotation=None, run_time=None, easing=None
+        self,
+        camera,
+        location=None,
+        rotation=None,
+        run_time=None,
+        easing=None,
+        log: bool | None = None,
     ):
-        super().__init__(camera, run_time, easing)
+        super().__init__(camera, run_time, easing, log)
         if location is None and rotation is None:
             raise ValueError("move_to needs a location, a rotation, or both.")
         self._location, self._rotation = location, rotation
@@ -948,20 +1020,24 @@ class MoveTo(_PoseMove):
 
 
 class Dolly(CameraMove):
-    """Move the camera along its view axis; positive is towards the target."""
+    """
+    Move the camera along its view axis; positive is towards the target.
+
+    Two keys on the camera's distance properties: eased in log space by
+    default, so a dive closes the same percentage of the distance on every
+    frame instead of covering most of its zoom in the last few.
+    """
 
     label = "dolly"
 
-    def __init__(self, camera, distance: float, run_time=None, easing=None):
-        super().__init__(camera, run_time, easing)
+    def __init__(self, camera, distance: float, run_time=None, easing=None, log=None):
+        super().__init__(camera, run_time, easing, log)
         self._distance = float(distance)
 
     def end_state(self) -> list[tuple[Channel, float]]:
         cam = self._camera
         world = cam.location + Vector(cam.basis[2]) * self._distance
-        return _transform_pairs(
-            cam.camera, location=cam.parent_matrix.inverted() @ world
-        )
+        return _camera_pairs(cam, cam.parent_matrix.inverted() @ world)
 
 
 class Orbit(Sampled):
@@ -1088,21 +1164,58 @@ class Focus(Clip):
     Pull focus onto a target with depth of field.
 
     Moves the rig's focus empty to the target's centre without moving the
-    view, so the focus distance follows every later camera move for free. The f-stop is
-    eased too. If depth of field is off where the clip starts, it is keyed on
-    at the first frame and the aperture opens up from :data:`_SHARP_FSTOP`, so
-    the blur eases in instead of popping and nothing before the clip changes.
+    view, so the focus distance follows every later camera move for free.
+
+    The aperture is given as an f-stop, or as ``blur``: the aperture radius as
+    a fraction of the focus distance, which is also the angle in radians that
+    a far background blurs over. The f-stop for a ``blur`` is solved from the
+    lens and the focus distance where the clip starts, and stays fixed after.
+
+    The aperture radius, which blur is proportional to, is what eases, so a
+    pull opens up evenly rather than staying sharp until its last frames; that
+    takes a key on every frame. If depth of field is off where the clip
+    starts, it is keyed on at the first frame and the aperture opens up from
+    :data:`_SHARP_FSTOP`, so nothing before the clip changes.
     """
 
     label = "focus"
 
+    #: The f-stop when neither ``fstop`` nor ``blur`` is given.
+    default_fstop = 0.1
+
     def __init__(
-        self, camera: "Camera", target, fstop: float = 0.1, run_time=None, easing=None
+        self,
+        camera: "Camera",
+        target,
+        fstop: float | None = None,
+        run_time=None,
+        easing=None,
+        *,
+        blur: float | None = None,
     ):
         super().__init__(run_time, easing)
+        if fstop is not None and blur is not None:
+            raise ValueError("Give focus() an fstop or a blur, not both.")
+        if fstop is None and blur is None:
+            fstop = self.default_fstop
+        for name, value in (("fstop", fstop), ("blur", blur)):
+            if value is not None and not value > 0:
+                raise ValueError(f"focus() needs a positive {name}, not {value}.")
         self._camera = camera
         self._target = target
-        self._fstop = float(fstop)
+        self._fstop = None if fstop is None else float(fstop)
+        self._blur = None if blur is None else float(blur)
+
+    def _end_fstop(self, centre: Vector) -> float:
+        if self._fstop is not None:
+            return self._fstop
+        assert self._blur is not None
+        cam = self._camera
+        distance = (centre - cam.location).dot(as_vector(cam.basis[2]))
+        if distance <= 0:
+            raise ValueError("focus(blur=...) needs the target in front of the camera.")
+        # Blender's thin lens: aperture radius = focal length / (2 * f-stop)
+        return (cam.lens / 1000) / (2 * self._blur * distance)
 
     def keys(self, timeline, frame_start, frame_end, easing) -> list[Key]:
         cam = self._camera
@@ -1115,18 +1228,27 @@ class Focus(Clip):
         keys = _tween_keys(pairs, frame_start, frame_end, easing)
         fstop = Channel(dof, "aperture_fstop")
         use_dof = Channel(dof, "use_dof")
+        end = self._end_fstop(centre)
         if use_dof.value_at(frame_start):
-            return keys + _tween_keys(
-                [(fstop, self._fstop)], frame_start, frame_end, easing
-            )
-        keys += _step_keys([(use_dof, 1.0)], frame_start)
-        interpolation = Easing.blender(easing)
-        keys.append(Key(fstop, frame_start, _SHARP_FSTOP, interpolation))
-        keys.append(Key(fstop, frame_end, self._fstop, interpolation))
+            start = fstop.value_at(frame_start)
+        else:
+            keys += _step_keys([(use_dof, 1.0)], frame_start)
+            start = _SHARP_FSTOP
+        if frame_end <= frame_start:
+            return keys + [Key(fstop, frame_end, end, Easing.blender(easing))]
+        rate = Easing.function(easing)
+        linear = Easing.blender(Easing.LINEAR)
+        for frame in range(frame_start, frame_end + 1):
+            u = rate((frame - frame_start) / (frame_end - frame_start))
+            # ease 1 / f-stop, the aperture radius
+            keys.append(Key(fstop, frame, 1 / ((1 - u) / start + u / end), linear))
         return keys
 
     def __repr__(self) -> str:
-        return f"<camera.focus f/{self._fstop:g} {self.run_time:g}s {self.easing}>"
+        aperture = (
+            f"f/{self._fstop:g}" if self._blur is None else f"blur {self._blur:g}"
+        )
+        return f"<camera.focus {aperture} {self.run_time:g}s {self.easing}>"
 
 
 # ---------------------------------------------------------------------------
@@ -1173,9 +1295,16 @@ class Timeline:
     """
 
     def __init__(
-        self, canvas: "Canvas", fps: int | None = None, start: int | None = None
+        self,
+        canvas: "Canvas",
+        fps: int | None = None,
+        start: int | None = None,
+        log_distance: bool = True,
     ):
         self.canvas = canvas
+        #: Whether camera moves that change the camera's distance from its
+        #: pivot ease it in log space, unless a clip says otherwise.
+        self.log_distance = bool(log_distance)
         if fps is not None:
             canvas.fps = fps
         self.start = int(canvas.frame_start if start is None else start)

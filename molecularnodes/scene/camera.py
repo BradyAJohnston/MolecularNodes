@@ -1,5 +1,5 @@
 from enum import StrEnum
-from math import degrees, radians
+from math import degrees, log, radians
 from typing import Literal, Sequence, cast
 import bpy
 import numpy as np
@@ -54,6 +54,23 @@ LOOK_AT_CONSTRAINT = "MN Look At"
 #: Custom property marking the rig's empties, so a user's own parent is never
 #: mistaken for the pivot.
 RIG_PROPERTY = "mn_camera_rig"
+#: Custom properties on a rigged camera. Its distance from the pivot is held
+#: both as is and as a natural log, keyed with the same keys, and a driver on
+#: the camera's local z mixes the two by the third: 0 for a segment eased in
+#: distance, 1 for one eased in log distance, so a dive closes the same
+#: percentage of the distance on every frame.
+DISTANCE_PROPERTY = "mn_distance"
+LOG_DISTANCE_PROPERTY = "mn_log_distance"
+LOG_PROPERTY = "mn_log"
+DISTANCE_EXPRESSION = "d + (exp(l) - d) * m"
+#: Smallest distance a log is taken of; a camera at or behind its pivot can
+#: only move linearly.
+MIN_LOG_DISTANCE = 1e-6
+
+
+def log_distance(distance: float) -> float:
+    """The value the log-distance property holds for a distance."""
+    return log(max(distance, MIN_LOG_DISTANCE))
 
 
 def world_matrix(obj: bpy.types.Object) -> Matrix:
@@ -218,6 +235,7 @@ class Camera:
         constraint.target = target
         constraint.track_axis = "TRACK_NEGATIVE_Z"
         self.dof.focus_object = focus
+        self._add_distance_driver()
         self._place(location, rotation, distance)
         focus.location = target.location
 
@@ -236,11 +254,56 @@ class Camera:
         camera.constraints.remove(camera.constraints[LOOK_AT_CONSTRAINT])
         camera.parent = None
         camera.animation_data_clear()
+        for name in (DISTANCE_PROPERTY, LOG_DISTANCE_PROPERTY, LOG_PROPERTY):
+            if name in camera:
+                del camera[name]
         self.camera_data.animation_data_clear()
         camera.matrix_basis = matrix
         for obj in empties:
             if obj is not None:
                 bpy.data.objects.remove(obj, do_unlink=True)
+
+    def _add_distance_driver(self) -> None:
+        """Drive the camera's local z from the distance properties."""
+        camera = self.camera
+        camera[DISTANCE_PROPERTY] = 1.0
+        camera[LOG_DISTANCE_PROPERTY] = 0.0
+        camera[LOG_PROPERTY] = 1.0
+        descriptions = {
+            DISTANCE_PROPERTY: "Distance from the pivot, for segments eased linearly",
+            LOG_DISTANCE_PROPERTY: "Natural log of the distance from the pivot, "
+            "for segments eased in log space",
+            LOG_PROPERTY: "1 to ease the distance in log space, 0 to ease it "
+            "linearly; keyed constant, one value per segment",
+        }
+        for name, description in descriptions.items():
+            ui = camera.id_properties_ui(name)
+            assert ui is not None
+            ui.update(description=description)
+            if name == LOG_PROPERTY:
+                ui.update(min=0.0, max=1.0)
+        fcurve = cast(bpy.types.FCurve, camera.driver_add("location", 2))
+        driver = fcurve.driver
+        assert driver is not None
+        driver.type = "SCRIPTED"
+        for variable, name in (
+            ("d", DISTANCE_PROPERTY),
+            ("l", LOG_DISTANCE_PROPERTY),
+            ("m", LOG_PROPERTY),
+        ):
+            var = driver.variables.new()
+            var.name = variable
+            var.targets[0].id = camera
+            var.targets[0].data_path = f'["{name}"]'
+        driver.expression = DISTANCE_EXPRESSION
+
+    def _set_distance(self, distance: float) -> None:
+        """Put the rigged camera ``distance`` from its pivot on the pivot's axis."""
+        camera = self.camera
+        camera[DISTANCE_PROPERTY] = float(distance)
+        camera[LOG_DISTANCE_PROPERTY] = log_distance(distance)
+        # what the driver will give, so reads before the next evaluation agree
+        camera.location = (0.0, 0.0, distance)
 
     def _place(
         self,
@@ -262,7 +325,7 @@ class Camera:
         pivot.location = centre
         pivot.rotation_euler = rotation
         target.location = centre
-        self.camera.location = (0.0, 0.0, distance)
+        self._set_distance(distance)
         self.camera.rotation_euler = (0.0, 0.0, 0.0)
 
     @property
@@ -529,6 +592,8 @@ class Camera:
         margin: float = 0.05,
         run_time: float | None = None,
         easing: str | None = None,
+        *,
+        log: bool | None = None,
     ):
         """
         A clip easing the camera to the framing [](`~mn.Canvas.look_at`) would
@@ -548,6 +613,10 @@ class Camera:
         easing : str, optional
             Rate function, one of ``"smooth"`` (default), ``"linear"``,
             ``"sine"``, ``"ease_in"``, ``"ease_out"``.
+        log : bool, optional
+            Ease the camera's distance from the pivot in log space, so a dive
+            zooms by the same percentage on every frame, or linearly with
+            ``False``. Left out, the timeline's ``log_distance`` decides.
 
         Returns
         -------
@@ -555,7 +624,7 @@ class Camera:
         """
         from .timeline import LookAt
 
-        return LookAt(self, target, viewpoint, margin, run_time, easing)
+        return LookAt(self, target, viewpoint, margin, run_time, easing, log)
 
     def orbit(
         self,
@@ -601,12 +670,36 @@ class Camera:
         return Orbit(self, angle, axis, about, run_time, easing)
 
     def dolly(
-        self, distance: float, run_time: float | None = None, easing: str | None = None
+        self,
+        distance: float,
+        run_time: float | None = None,
+        easing: str | None = None,
+        *,
+        log: bool | None = None,
     ):
         """
         A clip moving the camera along its view axis by ``distance`` world
         units; positive moves towards the target. Keys the camera's own
         location, so it composes with an orbit of the pivot.
+
+        The distance from the pivot is keyed twice, both as is and as a log,
+        and a driver on the camera's local z picks one by the camera's
+        ``mn_log`` property: a dive eases in log space by default, closing the
+        same percentage of the distance on every frame. A dolly that would
+        reach or pass the pivot is linear.
+
+        Parameters
+        ----------
+        distance : float
+            World units to move; negative pulls back.
+        run_time : float, optional
+            Length in seconds (default 1).
+        easing : str, optional
+            Rate function (default ``"smooth"``).
+        log : bool, optional
+            Ease the camera's distance from the pivot in log space, so a dive
+            zooms by the same percentage on every frame, or linearly with
+            ``False``. Left out, the timeline's ``log_distance`` decides.
 
         Returns
         -------
@@ -614,7 +707,7 @@ class Camera:
         """
         from .timeline import Dolly
 
-        return Dolly(self, distance, run_time, easing)
+        return Dolly(self, distance, run_time, easing, log)
 
     def zoom(
         self, lens: float, run_time: float | None = None, easing: str | None = None
@@ -636,13 +729,16 @@ class Camera:
         rotation: Sequence[float] | None = None,
         run_time: float | None = None,
         easing: str | None = None,
+        *,
+        log: bool | None = None,
     ):
         """
         A clip easing the camera to an explicit world ``location`` and/or XYZ
         Euler ``rotation`` in degrees, as setting :attr:`location` and
         :attr:`rotation` would: given only a rotation, the camera turns in
         place; given only a location, it moves without turning. The pivot and
-        target travel with it.
+        target travel with it. A move that changes the camera's distance from
+        the pivot eases it as ``log`` says (see :meth:`dolly`).
 
         Returns
         -------
@@ -650,14 +746,16 @@ class Camera:
         """
         from .timeline import MoveTo
 
-        return MoveTo(self, location, rotation, run_time, easing)
+        return MoveTo(self, location, rotation, run_time, easing, log)
 
     def focus(
         self,
         target,
-        fstop: float = 0.1,
+        fstop: float | None = None,
         run_time: float | None = None,
         easing: str | None = None,
+        *,
+        blur: float | None = None,
     ):
         """
         A clip pulling focus onto ``target`` with depth of field.
@@ -667,19 +765,28 @@ class Camera:
         field was off it
         switches on as the clip starts, with the aperture opening up from fully
         stopped down. Playing it again on another target pulls focus across.
+        The aperture radius eases, so the blur grows evenly over the clip.
 
         Parameters
         ----------
         target : MolecularEntity | bpy.types.Object | array_like
             What to focus on, e.g. ``mol.get_view("resid 40-60")``.
-        fstop : float, default 0.1
+        fstop : float, optional
             Aperture; smaller is shallower. Structures are 1 nm to 1 m, so the
             blur of a macro lens needs values far below a real lens's, such as
-            0.04 for a strong blur and 0.2 for a slight one.
+            0.04 for a strong blur and 0.2 for a slight one. 0.1 when neither
+            ``fstop`` nor ``blur`` is given.
         run_time : float, optional
             Length in seconds (default 1).
         easing : str, optional
             Rate function (default ``"smooth"``).
+        blur : float, optional
+            The aperture as a fraction of the focus distance instead of an
+            f-stop: the angle, in radians, that a far background blurs over.
+            It looks the same whatever the scale or the lens: f/0.1 on a
+            50 mm lens focused 5 units away is a blur of 0.05. The f-stop is
+            solved where the clip starts and stays fixed, so a later dolly
+            changes the blur.
 
         Returns
         -------
@@ -687,7 +794,7 @@ class Camera:
         """
         from .timeline import Focus
 
-        return Focus(self, target, fstop, run_time, easing)
+        return Focus(self, target, fstop, run_time, easing, blur=blur)
 
     def set_viewpoint(self, viewpoint: Viewpoint | str | Sequence[float]) -> None:
         """
